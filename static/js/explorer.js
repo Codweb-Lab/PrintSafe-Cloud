@@ -1400,25 +1400,34 @@ function renderCloudlyDashboardOverview() {
   const cloudlyMode = isCloudlyBentoActive();
   if (foldersGrid) {
     const topFolders = (globalVaultTree || []).filter((n) => n.type === "folder").slice(0, 6);
-    foldersGrid.innerHTML = topFolders.length
-      ? topFolders
-          .map((f) => {
-            const folderIconCol = cloudlyMode ? "#FF8132" : "#f59e0b";
-            const dName = getDisplayFolderName(f.name);
-            return `
-            <div class="ps-dash-folder-card" onclick="openDashFolderInExplorer('${f.name.replace(/'/g, "\\'")}')">
-              <div class="ps-dash-folder-thumbnail" style="position:relative;height:104px;display:flex;align-items:center;justify-content:center;margin-bottom:4px;">
-                ${buildFolderThumbnailHtml(f, "ri-folder-3-fill", folderIconCol)}
-                ${getFolderEdgeCloudBadgeHTML(f)}
-              </div>
-              <span class="ps-marquee-wrap" title="${dName}" style="font-weight:700;font-size:13.5px;color:var(--text-title);width:100%;">
-                <span class="ps-marquee-track">${dName}</span>
-              </span>
-            </div>`;
-          })
-          .join("")
-      : `<div style="grid-column:1/-1;text-align:center;padding:24px;color:var(--text-sub);font-size:13px;">No mounted folders yet.</div>`;
-    applySmartNameMarquee(foldersGrid);
+    if (window.isVaultTreeLoading && topFolders.length === 0) {
+      foldersGrid.innerHTML = `
+        <div style="grid-column:1/-1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:28px 16px;gap:8px;text-align:center;">
+          <div class="vault-spinner" style="width:26px;height:26px;"></div>
+          <div style="font-size:12.5px;font-weight:700;color:var(--text-title);">Syncing Mounted Folders...</div>
+          <div style="font-size:11px;color:var(--text-sub);">Fetching directories from your connected drives</div>
+        </div>`;
+    } else if (topFolders.length) {
+      foldersGrid.innerHTML = topFolders
+        .map((f) => {
+          const folderIconCol = cloudlyMode ? "#FF8132" : "#f59e0b";
+          const dName = getDisplayFolderName(f.name);
+          return `
+          <div class="ps-dash-folder-card" onclick="openDashFolderInExplorer('${f.name.replace(/'/g, "\\'")}')">
+            <div class="ps-dash-folder-thumbnail" style="position:relative;height:104px;display:flex;align-items:center;justify-content:center;margin-bottom:4px;">
+              ${buildFolderThumbnailHtml(f, "ri-folder-3-fill", folderIconCol)}
+              ${getFolderEdgeCloudBadgeHTML(f)}
+            </div>
+            <span class="ps-marquee-wrap" title="${dName}" style="font-weight:700;font-size:13.5px;color:var(--text-title);width:100%;">
+              <span class="ps-marquee-track">${dName}</span>
+            </span>
+          </div>`;
+        })
+        .join("");
+      applySmartNameMarquee(foldersGrid);
+    } else {
+      foldersGrid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:24px;color:var(--text-sub);font-size:13px;">No mounted folders yet.</div>`;
+    }
   }
 
   // 3. Render "Recent" Compact Grid (Folders & Files with Date and Time + Marquee)
@@ -1430,49 +1439,58 @@ function renderCloudlyDashboardOverview() {
       ...allFiles.slice(0, 8).map((f) => ({ ...f, _isDir: false }))
     ].slice(0, 8);
 
-    recentGrid.innerHTML = recentItems.length
-      ? recentItems
-          .map((item) => {
-            const isDir = item._isDir;
-            const icon = isDir
-              ? "ri-folder-3-fill"
-              : item.file_type === "pdf"
-              ? "ri-file-pdf-2-fill"
-              : "ri-image-2-fill";
-            const col = isDir
-              ? cloudlyMode
-                ? "#FF8132"
-                : "#f59e0b"
-              : item.file_type === "pdf"
+    if (window.isVaultTreeLoading && recentItems.length === 0) {
+      recentGrid.innerHTML = `
+        <div style="grid-column:1/-1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:28px 16px;gap:8px;text-align:center;">
+          <div class="vault-spinner" style="width:26px;height:26px;"></div>
+          <div style="font-size:12.5px;font-weight:700;color:var(--text-title);">Loading Recent Activity...</div>
+          <div style="font-size:11px;color:var(--text-sub);">Scanning recent folders &amp; files</div>
+        </div>`;
+    } else if (recentItems.length) {
+      recentGrid.innerHTML = recentItems
+        .map((item) => {
+          const isDir = item._isDir;
+          const icon = isDir
+            ? "ri-folder-3-fill"
+            : item.file_type === "pdf"
+            ? "ri-file-pdf-2-fill"
+            : "ri-image-2-fill";
+          const col = isDir
+            ? cloudlyMode
               ? "#FF8132"
-              : "#7CA1FF";
-            const dateText = item.modified_time || item.created_at || nowLabel;
-            const sizeText = isDir ? `${(item.children || []).length} items` : formatFileSize(item.size || 0);
-            const titleLabel = isDir ? getDisplayFolderName(item.name) : item.name;
-            const clickAttr = isDir
-              ? `openDashFolderInExplorer('${item.name.replace(/'/g, "\\'")}')`
-              : `openDashFilePreview('${item._relPath.replace(/'/g, "\\'")}', '${item.file_type}', '${item.cloud_id || ""}', '${item.account_id || ""}', '${(item.account_name || "Vault").replace(/'/g, "\\'")}', '${item.provider || "local"}', '${item.storage_id || ""}', '${item.remote_path || ""}')`;
+              : "#f59e0b"
+            : item.file_type === "pdf"
+            ? "#FF8132"
+            : "#7CA1FF";
+          const dateText = item.modified_time || item.created_at || nowLabel;
+          const sizeText = isDir ? `${(item.children || []).length} items` : formatFileSize(item.size || 0);
+          const titleLabel = isDir ? getDisplayFolderName(item.name) : item.name;
+          const clickAttr = isDir
+            ? `openDashFolderInExplorer('${item.name.replace(/'/g, "\\'")}')`
+            : `openDashFilePreview('${item._relPath.replace(/'/g, "\\'")}', '${item.file_type}', '${item.cloud_id || ""}', '${item.account_id || ""}', '${(item.account_name || "Vault").replace(/'/g, "\\'")}', '${item.provider || "local"}', '${item.storage_id || ""}', '${item.remote_path || ""}')`;
 
-            return `
-            <div class="ps-recent-card" onclick="${clickAttr}">
-              <div class="ps-recent-icon-box" style="color:${col};">
-                <i class="${icon}"></i>
+          return `
+          <div class="ps-recent-card" onclick="${clickAttr}">
+            <div class="ps-recent-icon-box" style="color:${col};">
+              <i class="${icon}"></i>
+            </div>
+            <div class="ps-recent-meta">
+              <span class="ps-marquee-wrap ps-recent-title" title="${titleLabel}">
+                <span class="ps-marquee-track">${titleLabel}</span>
+              </span>
+              <div class="ps-recent-sub">
+                <span>${sizeText}</span>
+                <span>•</span>
+                <span>${dateText}</span>
               </div>
-              <div class="ps-recent-meta">
-                <span class="ps-marquee-wrap ps-recent-title" title="${titleLabel}">
-                  <span class="ps-marquee-track">${titleLabel}</span>
-                </span>
-                <div class="ps-recent-sub">
-                  <span>${sizeText}</span>
-                  <span>•</span>
-                  <span>${dateText}</span>
-                </div>
-              </div>
-            </div>`;
-          })
-          .join("")
-      : `<div style="grid-column:1/-1;text-align:center;padding:24px;color:var(--text-sub);font-size:13px;">No recent folders or files yet.</div>`;
-    applySmartNameMarquee(recentGrid);
+            </div>
+          </div>`;
+        })
+        .join("");
+      applySmartNameMarquee(recentGrid);
+    } else {
+      recentGrid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:24px;color:var(--text-sub);font-size:13px;">No recent folders or files yet.</div>`;
+    }
   }
 
   // 4. Update Combined Storage Donut Chart
@@ -1484,8 +1502,8 @@ function renderCloudlyDashboardOverview() {
   if (totalItemsPill) totalItemsPill.innerText = `${allFiles.length + allFolders.length} Items`;
   if (totalUsedEl) totalUsedEl.innerText = formatFileSize(combinedUsed);
   if (totalCapEl) {
-  totalCapEl.innerText = combinedTotal > 0 ? `of ${formatCombinedCapacity(combinedTotal)}` : `${allFiles.length} Files`;
-}
+    totalCapEl.innerText = combinedTotal > 0 ? `of ${formatCombinedCapacity(combinedTotal)}` : `${allFiles.length} Files`;
+  }
 
   const C = 427;
   const denom = Math.max(1, combinedUsed);

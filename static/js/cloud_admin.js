@@ -234,18 +234,26 @@ async function bootAuthenticatedDashboard() {
 
     // Show spinner ONLY on cold boot when no cached tree exists
     const gridEl = document.getElementById("main-explorer-grid");
-    if (gridEl && (!Array.isArray(globalVaultTree) || globalVaultTree.length === 0)) {
+    const hasCachedTree = Array.isArray(globalVaultTree) && globalVaultTree.length > 0;
+    window.isVaultTreeLoading = !hasCachedTree;
+
+    if (window.isVaultTreeLoading) {
       setSidebarCloudLoadingState(true);
-      gridEl.style.display = "flex";
-      gridEl.style.flex = "1";
-      gridEl.style.alignItems = "center";
-      gridEl.style.justifyContent = "center";
-      gridEl.innerHTML = `
-        <div class="stream-loader" style="max-width:380px;text-align:center;justify-content:center;">
-          <div class="vault-spinner" style="width:34px;height:34px;"></div>
-          <div style="font-size:14.5px;font-weight:700;color:var(--text-title);">Loading Your Secure Cloud &amp; Hosting Vault...</div>
-          <div style="font-size:12px;color:var(--text-sub);text-align:center;">Fetching mounted folders from Google Drive, OneDrive, and remote SFTP/FTP storages.</div>
-        </div>`;
+      if (window.activeWorkspaceTab === "dashboard" && typeof renderCloudlyDashboardOverview === "function") {
+        renderCloudlyDashboardOverview();
+      }
+      if (gridEl) {
+        gridEl.style.display = "flex";
+        gridEl.style.flex = "1";
+        gridEl.style.alignItems = "center";
+        gridEl.style.justifyContent = "center";
+        gridEl.innerHTML = `
+          <div class="stream-loader" style="max-width:380px;text-align:center;justify-content:center;">
+            <div class="vault-spinner" style="width:34px;height:34px;"></div>
+            <div style="font-size:14.5px;font-weight:700;color:var(--text-title);">Loading Your Secure Cloud &amp; Hosting Vault...</div>
+            <div style="font-size:12px;color:var(--text-sub);text-align:center;">Fetching mounted folders from Google Drive, OneDrive, and remote SFTP/FTP storages.</div>
+          </div>`;
+      }
     }
 
     // Parallel fast local-DB fetch + non-blocking background cloud delta sync
@@ -266,6 +274,7 @@ async function bootAuthenticatedDashboard() {
       })
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => {
+          window.isVaultTreeLoading = false;
           if (data && Array.isArray(data.tree)) {
             globalVaultTree = data.tree;
             try { sessionStorage.setItem("ps_cached_vault_tree", JSON.stringify(globalVaultTree)); } catch (e) {}
@@ -275,6 +284,14 @@ async function bootAuthenticatedDashboard() {
             } else {
               setExplorerViewMode(currentViewMode);
             }
+          } else if (window.activeWorkspaceTab === "dashboard" && typeof renderCloudlyDashboardOverview === "function") {
+            renderCloudlyDashboardOverview();
+          }
+        })
+        .catch(() => {
+          window.isVaultTreeLoading = false;
+          if (window.activeWorkspaceTab === "dashboard" && typeof renderCloudlyDashboardOverview === "function") {
+            renderCloudlyDashboardOverview();
           }
         })
     ]).then(() => {
@@ -307,6 +324,7 @@ async function bootAuthenticatedDashboard() {
     });
   } catch (err) {
     setSidebarCloudLoadingState(false);
+    window.isVaultTreeLoading = false;
     console.error("[DASHBOARD BOOT ERROR]:", err);
   }
 }
@@ -547,8 +565,28 @@ function startBackgroundSyncAndRestrictionMonitor() {
         }
         if (res.ok) {
           const data = await res.json();
+          const newCount = Number(data.connected_count || 0);
+          const countChanged = newCount !== activeSessionsCount;
+          activeSessionsCount = newCount;
+
           const badge = document.getElementById("header-connected-count");
-          if (badge) badge.innerText = data.connected_count || 0;
+          if (badge) badge.innerText = activeSessionsCount;
+
+          // Mobile floating "Kill Desktops" button realtime show/hide
+          const mobileDiscFab = document.getElementById("mobile-floating-disconnect-btn");
+          if (mobileDiscFab) {
+            const isMobile = window.innerWidth <= 768 || /Mobi|Android|iPhone/i.test(navigator.userAgent);
+            mobileDiscFab.style.display = isMobile && activeSessionsCount > 0 ? "flex" : "none";
+          }
+
+          // Agar Connected Devices modal mobile par khula hua hai to turant refresh karein
+          const devicesModal = document.getElementById("connected-devices-modal");
+          if (countChanged && devicesModal && devicesModal.style.display === "flex") {
+            openConnectedDevicesModal(true);
+            if (activeSessionsCount === 0 && typeof showToast === "function") {
+              showToast("Desktop session logged out.", "info");
+            }
+          }
 
           const notifBadge = document.getElementById("header-notif-badge");
           if (notifBadge) {
