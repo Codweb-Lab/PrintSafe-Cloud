@@ -509,6 +509,7 @@ function disconnectAllConnectedDesktops() {
 function startBackgroundSyncAndRestrictionMonitor() {
   if (backgroundSyncInterval) clearInterval(backgroundSyncInterval);
   backgroundSyncInterval = setInterval(async () => {
+    if (document.hidden) return;
     try {
       if (sessionLoginType === "qr_restricted" && currentSessionId) {
         const res = await fetch("/verify-private-scan/" + currentSessionId + "?t=" + Date.now());
@@ -564,7 +565,7 @@ function startBackgroundSyncAndRestrictionMonitor() {
         }
       }
     } catch (e) {}
-  }, 1500);
+  }, 5000);
 }
 
 // ========================================================================
@@ -638,13 +639,13 @@ function startCloudAutoRefreshLoop() {
   if (cloudAutoRefreshTimer) clearInterval(cloudAutoRefreshTimer);
 
   cloudAutoRefreshTimer = setInterval(() => {
-    if (document.visibilityState === "visible") {
+    if (!document.hidden && document.visibilityState === "visible") {
       syncCloudAndReloadExplorer(false);
     }
-  }, 12000);
+  }, 30000);
 
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") {
+    if (!document.hidden && document.visibilityState === "visible") {
       syncCloudAndReloadExplorer(false);
     }
   });
