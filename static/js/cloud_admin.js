@@ -1335,12 +1335,25 @@ async function confirmDeleteCloudAccountExecution() {
 }
 
 async function toggleCloudAccountState(accountId, isEnabled) {
+  // Optimistic local state update for instant dashboard card & sidebar sync
+  if (Array.isArray(connectedAccountsList)) {
+    connectedAccountsList = connectedAccountsList.map((a) =>
+      a.account_id === accountId ? { ...a, is_enabled: isEnabled } : a
+    );
+    try { sessionStorage.setItem("ps_cached_cloud_accounts", JSON.stringify(connectedAccountsList)); } catch (e) {}
+    updateCloudSummaryBadges();
+    if (typeof renderCloudlyDashboardOverview === "function") {
+      renderCloudlyDashboardOverview();
+    }
+  }
+
   try {
     await fetch("/api/cloud/account/update", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ account_id: accountId, action: "toggle", is_enabled: isEnabled })
     });
+    sessionStorage.removeItem("ps_cached_vault_tree");
     await loadConnectedCloudAccounts();
     await bootAuthenticatedDashboard();
   } catch (e) {}

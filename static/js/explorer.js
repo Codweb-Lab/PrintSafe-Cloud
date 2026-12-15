@@ -1546,9 +1546,93 @@ function renderCloudlyDashboardOverview() {
   }
 
   const connSum = document.getElementById("dash-connected-drives-summary");
+  const healthPill = document.getElementById("dash-sync-health-pill");
+  const providerPillsBox = document.getElementById("dash-sync-provider-pills");
+  const healthBarsBox = document.getElementById("dash-sync-health-bars");
+  const syncTitleEl = document.getElementById("dash-sync-status-title");
+
+  const allCloudAccs = Array.isArray(connectedAccountsList) ? connectedAccountsList : [];
+  const allSftpServs = Array.isArray(connectedRemoteStoragesList) ? connectedRemoteStoragesList : [];
+
+  const isAccEnabled = (val) => val !== false && val !== 0 && val !== "0" && val !== "false";
+
+  const totalLinked = allCloudAccs.length + allSftpServs.length;
+  const activeCloudAccs = allCloudAccs.filter((a) => isAccEnabled(a.is_enabled) && !Boolean(a.is_expired));
+  const activeSftpServs = allSftpServs.filter((s) => isAccEnabled(s.is_enabled));
+  const totalActive = activeCloudAccs.length + activeSftpServs.length;
+  const pausedCount = allCloudAccs.filter((a) => !isAccEnabled(a.is_enabled)).length + allSftpServs.filter((s) => !isAccEnabled(s.is_enabled)).length;
+  const expiredCount = allCloudAccs.filter((a) => Boolean(a.is_expired)).length;
+
+  const gTotalCount = allCloudAccs.filter((a) => a.provider === "google").length;
+  const oTotalCount = allCloudAccs.filter((a) => a.provider === "onedrive").length;
+  const sTotalCount = allSftpServs.length;
+
+  if (syncTitleEl) {
+    syncTitleEl.innerText =
+      totalLinked === 0
+        ? "No Cloud Drives Linked"
+        : expiredCount > 0
+        ? "Sync Attention Needed"
+        : pausedCount > 0
+        ? "Partial Cloud Sync Active"
+        : "Multi-Cloud Sync Active";
+  }
+
   if (connSum) {
-    const totalLinked = (connectedAccountsList || []).length + (connectedRemoteStoragesList || []).length;
-    connSum.innerText = `${totalLinked} Cloud & Hosting Storages Linked`;
+    if (totalLinked === 0) {
+      connSum.innerText = "Link Google Drive, OneDrive, or SFTP";
+    } else if (expiredCount > 0) {
+      connSum.innerText = `${totalActive} Active • ${expiredCount} Expired Token`;
+    } else if (pausedCount > 0) {
+      connSum.innerText = `${totalActive} Active • ${pausedCount} Paused`;
+    } else {
+      connSum.innerText = `${totalLinked} Cloud & Hosting Storages Linked`;
+    }
+  }
+
+  if (healthPill) {
+    healthPill.innerText = `${totalActive}/${totalLinked} Online`;
+    if (totalLinked === 0) {
+      healthPill.style.background = "var(--bg-app)";
+      healthPill.style.color = "var(--text-sub)";
+    } else if (expiredCount > 0 || totalActive < totalLinked) {
+      healthPill.style.background = "rgba(245, 158, 11, 0.16)";
+      healthPill.style.color = "#d97706";
+    } else {
+      healthPill.style.background = "rgba(34, 197, 94, 0.14)";
+      healthPill.style.color = "#16a34a";
+    }
+  }
+
+  if (providerPillsBox) {
+    const miniPills = [
+      { icon: "ri-google-fill", color: "#ea4335", label: `Google (${gTotalCount})` },
+      { icon: "ri-microsoft-fill", color: "#0078d4", label: `OneDrive (${oTotalCount})` },
+      { icon: "ri-server-fill", color: "#38bdf8", label: `SFTP (${sTotalCount})` }
+    ];
+    providerPillsBox.innerHTML = miniPills
+      .map(
+        (p) => `
+        <span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;padding:3px 8px;border-radius:8px;background:var(--bg-app);border:1px solid var(--border);color:var(--text-title);">
+          <i class="${p.icon}" style="color:${p.color};font-size:12px;"></i> ${p.label}
+        </span>`
+      )
+      .join("");
+  }
+
+  if (healthBarsBox) {
+    const spans = healthBarsBox.querySelectorAll("span");
+    const totalBars = spans.length || 14;
+    const activeBars = totalLinked > 0 ? Math.round((totalActive / totalLinked) * totalBars) : 0;
+    spans.forEach((sp, idx) => {
+      if (idx < activeBars) {
+        sp.style.opacity = "1";
+        sp.style.background = expiredCount > 0 ? "#f59e0b" : "var(--accent)";
+      } else {
+        sp.style.opacity = "0.22";
+        sp.style.background = "var(--accent)";
+      }
+    });
   }
 }
 

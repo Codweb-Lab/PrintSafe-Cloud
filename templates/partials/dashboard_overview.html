@@ -67,18 +67,28 @@
     </div>
 
     <!-- Quick Insights Card -->
+    <!-- Quick Insights Card -->
     <div class="ps-dash-card ps-dash-insight-card">
-      <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;">
-        <div class="ps-insight-icon"><i class="ri-shield-flash-fill"></i></div>
-        <div>
-          <div style="font-weight:700;font-size:13.5px;color:var(--text-title);">Multi-Cloud Sync Active</div>
-          <div style="font-size:11.5px;color:var(--text-sub);" id="dash-connected-drives-summary">0 Drives Linked</div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;">
+        <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+          <div class="ps-insight-icon"><i class="ri-shield-flash-fill"></i></div>
+          <div style="min-width:0;">
+            <div style="font-weight:700;font-size:13.5px;color:var(--text-title);" id="dash-sync-status-title">Multi-Cloud Sync Active</div>
+            <div style="font-size:11.5px;color:var(--text-sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" id="dash-connected-drives-summary">Checking linked drives...</div>
+          </div>
         </div>
+        <span id="dash-sync-health-pill" style="font-size:10.5px;font-weight:700;padding:3px 8px;border-radius:99px;background:rgba(34,197,94,0.14);color:#16a34a;flex-shrink:0;">0/0 Active</span>
       </div>
-      <div class="ps-dash-bars-deco">
+
+      <!-- Provider-wise Live Breakdown Pills -->
+      <div id="dash-sync-provider-pills" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;"></div>
+
+      <!-- Dynamic 14-Segment Active Drive Health Meter -->
+      <div class="ps-dash-bars-deco" id="dash-sync-health-bars" title="Active vs. Linked Cloud & Hosting Storages">
         <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
         <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
       </div>
+
       <button type="button" class="ps-dash-cta-full master-only-nav" onclick="openCloudDriveManager(true)">
         <i class="ri-cloud-line"></i> Manage Connected Drives
       </button>
