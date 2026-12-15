@@ -535,11 +535,16 @@ function confirmLogoutModal() {
 
 async function performLogout() {
   try {
-    const res = await fetch("/api/logout", { method: "POST" });
+    const res = await fetch("/api/logout", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session_id: currentSessionId })
+    });
     const data = await res.json();
     sessionStorage.clear();
     window.location.replace(data.redirect || "/");
   } catch (e) {
+    sessionStorage.clear();
     window.location.replace("/");
   }
 }

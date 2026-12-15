@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="light" data-style="glass">
+<html lang="en" data-theme="light" data-style="cloudly">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
@@ -235,7 +235,35 @@
             </div>
           </div>
 
-          <!-- Floating Action Cluster -->
+          
+        </div>
+      </main>
+
+      <!-- Standalone Full-Height Right-Side Cloud Drive Explorer Drawer (Topbar to Footer) -->
+      <aside id="cloud-picker-drawer">
+        <div class="preview-header" style="flex-shrink: 0;">
+          <div class="preview-title" id="cloud-picker-title" style="display:flex; align-items:center; gap:8px;">
+            <i class="ri-cloud-line" style="color:var(--accent);"></i> Cloud Drive Explorer
+          </div>
+          <div class="preview-actions">
+            <button id="cloud-picker-back-btn" class="btn-action-view" onclick="navigateCloudPickerBack()" style="display:none;">
+              <i class="ri-arrow-left-line"></i> Back
+            </button>
+            <button class="btn-action-view" onclick="closeCloudPickerModal()" style="color:#ef4444;">
+              <i class="ri-close-line"></i> Close
+            </button>
+          </div>
+        </div>
+
+        <div id="cloud-picker-breadcrumb-bar" style="display:flex; align-items:center; justify-content:space-between; padding:10px 16px; background:var(--bg-app); border-bottom:1px solid var(--border); gap:8px; flex-shrink:0;">
+          <div id="cloud-picker-breadcrumbs" style="display:flex; align-items:center; gap:4px; font-size:12.5px; font-weight:700; overflow-x:auto; white-space:nowrap;"></div>
+        </div>
+
+        <div class="preview-body-scroll" id="cloud-picker-list" style="flex:1; overflow-y:auto; padding:0;"></div>
+      </aside>
+    </div>
+
+    <!-- Floating Action Cluster -->
           <input type="file" id="vault-file-uploader" style="display: none;" accept=".pdf,.jpg,.jpeg,.png,.webp,.ipynb" multiple onchange="handleCurrentFolderUpload(event)" />
           <div class="floating-fab-cluster">
             <button id="mobile-floating-disconnect-btn" class="fab-action-btn disc" onclick="disconnectAllConnectedDesktops()" title="Logout Connected Desktops">
@@ -274,32 +302,6 @@
               </button>
             </div>
           </div>
-        </div>
-      </main>
-
-      <!-- Standalone Full-Height Right-Side Cloud Drive Explorer Drawer (Topbar to Footer) -->
-      <aside id="cloud-picker-drawer">
-        <div class="preview-header" style="flex-shrink: 0;">
-          <div class="preview-title" id="cloud-picker-title" style="display:flex; align-items:center; gap:8px;">
-            <i class="ri-cloud-line" style="color:var(--accent);"></i> Cloud Drive Explorer
-          </div>
-          <div class="preview-actions">
-            <button id="cloud-picker-back-btn" class="btn-action-view" onclick="navigateCloudPickerBack()" style="display:none;">
-              <i class="ri-arrow-left-line"></i> Back
-            </button>
-            <button class="btn-action-view" onclick="closeCloudPickerModal()" style="color:#ef4444;">
-              <i class="ri-close-line"></i> Close
-            </button>
-          </div>
-        </div>
-
-        <div id="cloud-picker-breadcrumb-bar" style="display:flex; align-items:center; justify-content:space-between; padding:10px 16px; background:var(--bg-app); border-bottom:1px solid var(--border); gap:8px; flex-shrink:0;">
-          <div id="cloud-picker-breadcrumbs" style="display:flex; align-items:center; gap:4px; font-size:12.5px; font-weight:700; overflow-x:auto; white-space:nowrap;"></div>
-        </div>
-
-        <div class="preview-body-scroll" id="cloud-picker-list" style="flex:1; overflow-y:auto; padding:0;"></div>
-      </aside>
-    </div>
 
     <!-- 4. Modular Overlays & Modals -->
     {% include 'partials/modals.html' %}

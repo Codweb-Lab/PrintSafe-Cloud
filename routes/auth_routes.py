@@ -896,7 +896,8 @@ def user_change_password():
 
 @auth_bp.route('/api/logout', methods=['POST'])
 def api_logout():
-    sid = session.get('session_id')
+    data = request.get_json(silent=True) or {}
+    sid = session.get('session_id') or data.get('session_id')
     if sid and sid != "core_authenticated_user" and not str(sid).startswith("usr_"):
         terminate_qr_session_db(sid)
     for key in ['is_authenticated', 'session_id', 'user_id', 'user_name', 'user_email', 'login_type', 'vault_route_token']:
