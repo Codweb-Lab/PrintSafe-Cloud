@@ -48,12 +48,14 @@ from routes.qr_routes import qr_bp
 from routes.vault_routes import vault_bp
 from routes.cloud_routes import cloud_bp
 from routes.admin_routes import admin_bp
+from routes.social_routes import social_bp
 
 app.register_blueprint(auth_bp)
 app.register_blueprint(qr_bp)
 app.register_blueprint(vault_bp)
 app.register_blueprint(cloud_bp)
 app.register_blueprint(admin_bp)
+app.register_blueprint(social_bp)
 
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=8080, debug=True, threaded=True, ssl_context='adhoc')

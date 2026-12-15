@@ -251,6 +251,62 @@ def init_db():
                 created_at REAL
             )
         ''')
+        
+        # 12. User Friend Connections (Add People)
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS user_connections (
+                conn_id TEXT PRIMARY KEY,
+                sender_id TEXT,
+                receiver_id TEXT,
+                status TEXT DEFAULT 'pending',
+                created_at REAL
+            )
+        ''')
+
+        # 13. Vault Groups Table
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS vault_groups (
+                group_id TEXT PRIMARY KEY,
+                name TEXT,
+                description TEXT DEFAULT '',
+                created_by TEXT,
+                created_at REAL
+            )
+        ''')
+
+        # 14. Vault Group Members Table
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS vault_group_members (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                group_id TEXT,
+                user_id TEXT,
+                role TEXT DEFAULT 'member',
+                joined_at REAL
+            )
+        ''')
+
+        # 15. Live Shared Files & Folders Table
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS shared_vault_items (
+                share_id TEXT PRIMARY KEY,
+                owner_id TEXT,
+                target_type TEXT,
+                target_id TEXT,
+                item_type TEXT,
+                item_name TEXT,
+                item_path TEXT DEFAULT '',
+                file_type TEXT DEFAULT 'pdf',
+                size INTEGER DEFAULT 0,
+                provider TEXT DEFAULT 'google',
+                cloud_id TEXT DEFAULT '',
+                account_id TEXT DEFAULT '',
+                account_name TEXT DEFAULT 'Shared Vault',
+                storage_id TEXT DEFAULT '',
+                remote_path TEXT DEFAULT '',
+                allow_print INTEGER DEFAULT 1,
+                created_at REAL
+            )
+        ''')
 
         conn.commit()
     except sqlite3.Error as e:
@@ -681,15 +737,15 @@ def modify_cloud_account_db(account_id, action, value=None):
 # ========================================================================
 # 📂 IMPORTED CLOUD ASSETS & PRINT QUEUE DB OPERATIONS
 # ========================================================================
-def save_imported_asset_db(cloud_id, name, asset_type, children_tree, provider, account_id, account_name):
+def save_imported_asset_db(cloud_id, name, asset_type, children_tree, provider, account_id, account_name, owner_id='admin'):
     conn = None
     try:
         conn = get_db_connection()
         conn.execute('''
             INSERT OR REPLACE INTO imported_assets 
-            (cloud_id, name, type, children_data, session_id, provider, account_id, account_name)
-            VALUES (?, ?, ?, ?, 'core_authenticated_user', ?, ?, ?)
-        ''', (cloud_id, name, asset_type, json.dumps(children_tree), provider, account_id, account_name))
+            (cloud_id, owner_id, name, type, children_data, session_id, provider, account_id, account_name)
+            VALUES (?, ?, ?, ?, ?, 'core_authenticated_user', ?, ?, ?)
+        ''', (cloud_id, owner_id, name, asset_type, json.dumps(children_tree), provider, account_id, account_name))
         conn.commit()
     except sqlite3.Error as e:
         print(f"[ASSET SAVE ERROR]: {e}")
@@ -698,11 +754,14 @@ def save_imported_asset_db(cloud_id, name, asset_type, children_tree, provider, 
             conn.close()
 
 
-def get_all_imported_assets_db():
+def get_all_imported_assets_db(owner_id=None):
     conn = None
     try:
         conn = get_db_connection()
-        rows = conn.execute("SELECT * FROM imported_assets").fetchall()
+        if owner_id:
+            rows = conn.execute("SELECT * FROM imported_assets WHERE owner_id = ?", (owner_id,)).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM imported_assets").fetchall()
         return [dict(r) for r in rows]
     except sqlite3.Error:
         return []
@@ -711,11 +770,14 @@ def get_all_imported_assets_db():
             conn.close()
 
 
-def get_print_queue_db():
+def get_print_queue_db(owner_id=None):
     conn = None
     try:
         conn = get_db_connection()
-        rows = conn.execute("SELECT * FROM print_queue ORDER BY added_at DESC").fetchall()
+        if owner_id:
+            rows = conn.execute("SELECT * FROM print_queue WHERE owner_id = ? ORDER BY added_at DESC", (owner_id,)).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM print_queue ORDER BY added_at DESC").fetchall()
         return [{
             "item_path": r["item_path"], "name": r["name"], "type": "file", "file_type": r["file_type"],
             "size": r["size"], "cloud_id": r["cloud_id"], "account_id": r["account_id"],
@@ -726,7 +788,6 @@ def get_print_queue_db():
     finally:
         if conn:
             conn.close()
-
 
 def add_to_print_queue_db(data):
     conn = None
@@ -802,6 +863,277 @@ def get_latest_sync_state_db():
         return latest, (cnt["c"] if cnt else 0)
     except sqlite3.Error:
         return None, 0
+    finally:
+        if conn:
+            conn.close()
+
+# ========================================================================
+# 👥 GROUPS, FRIENDS & LIVE PEER-TO-PEER VAULT SHARING DB HELPERS
+# ========================================================================
+def search_users_for_connection_db(current_user_id, query):
+    q = f"%{query.strip().lower()}%"
+    conn = None
+    try:
+        conn = get_db_connection()
+        rows = conn.execute('''
+            SELECT user_id, full_name, email FROM users
+            WHERE user_id != ? AND (LOWER(email) LIKE ? OR LOWER(full_name) LIKE ? OR LOWER(user_id) LIKE ?)
+            LIMIT 10
+        ''', (current_user_id, q, q, q)).fetchall()
+        results = []
+        for r in rows:
+            uid = r["user_id"]
+            rel = conn.execute('''
+                SELECT conn_id, sender_id, status FROM user_connections
+                WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)
+            ''', (current_user_id, uid, uid, current_user_id)).fetchone()
+            results.append({
+                "user_id": uid,
+                "full_name": r["full_name"] or r["email"].split("@")[0],
+                "email": r["email"],
+                "connection_status": rel["status"] if rel else "none",
+                "is_incoming": bool(rel and rel["status"] == "pending" and rel["sender_id"] == uid),
+                "conn_id": rel["conn_id"] if rel else ""
+            })
+        return results
+    finally:
+        if conn:
+            conn.close()
+
+
+def send_friend_request_db(sender_id, receiver_id):
+    if sender_id == receiver_id:
+        return False, "You cannot add yourself."
+    conn = None
+    try:
+        conn = get_db_connection()
+        existing = conn.execute('''
+            SELECT conn_id, status FROM user_connections
+            WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)
+        ''', (sender_id, receiver_id, receiver_id, sender_id)).fetchone()
+        if existing:
+            if existing["status"] == "accepted":
+                return False, "Already connected!"
+            conn.execute("UPDATE user_connections SET status = 'accepted' WHERE conn_id = ?", (existing["conn_id"],))
+            conn.commit()
+            return True, "Friend request accepted!"
+
+        conn_id = f"cn_{uuid.uuid4().hex[:10]}"
+        conn.execute('''
+            INSERT INTO user_connections (conn_id, sender_id, receiver_id, status, created_at)
+            VALUES (?, ?, ?, 'pending', ?)
+        ''', (conn_id, sender_id, receiver_id, time.time()))
+        sender = conn.execute("SELECT full_name, email FROM users WHERE user_id = ?", (sender_id,)).fetchone()
+        s_name = (sender["full_name"] or sender["email"]) if sender else "Someone"
+        conn.commit()
+        push_notification_db(receiver_id, "New Friend Request", f"{s_name} wants to connect with you on PrintSafe Cloud.", "social")
+        return True, "Connection request sent!"
+    finally:
+        if conn:
+            conn.close()
+
+
+def respond_friend_request_db(conn_id, user_id, accept=True):
+    conn = None
+    try:
+        conn = get_db_connection()
+        if accept:
+            conn.execute("UPDATE user_connections SET status = 'accepted' WHERE conn_id = ? AND receiver_id = ?", (conn_id, user_id))
+        else:
+            conn.execute("DELETE FROM user_connections WHERE conn_id = ? AND (receiver_id = ? OR sender_id = ?)", (conn_id, user_id, user_id))
+        conn.commit()
+        return True
+    finally:
+        if conn:
+            conn.close()
+
+
+def get_user_social_circle_db(user_id):
+    conn = None
+    try:
+        conn = get_db_connection()
+        # 1. Accepted Friends
+        f_rows = conn.execute('''
+            SELECT c.conn_id, u.user_id, u.full_name, u.email
+            FROM user_connections c
+            JOIN users u ON u.user_id = CASE WHEN c.sender_id = ? THEN c.receiver_id ELSE c.sender_id END
+            WHERE (c.sender_id = ? OR c.receiver_id = ?) AND c.status = 'accepted'
+        ''', (user_id, user_id, user_id)).fetchall()
+        friends = [{
+            "conn_id": r["conn_id"],
+            "user_id": r["user_id"],
+            "full_name": r["full_name"] or r["email"].split("@")[0],
+            "email": r["email"]
+        } for r in f_rows]
+
+        # 2. Pending Incoming Requests
+        p_rows = conn.execute('''
+            SELECT c.conn_id, u.user_id, u.full_name, u.email
+            FROM user_connections c
+            JOIN users u ON u.user_id = c.sender_id
+            WHERE c.receiver_id = ? AND c.status = 'pending'
+        ''', (user_id,)).fetchall()
+        pending = [{
+            "conn_id": r["conn_id"],
+            "user_id": r["user_id"],
+            "full_name": r["full_name"] or r["email"].split("@")[0],
+            "email": r["email"]
+        } for r in p_rows]
+
+        # 3. User Groups + Members
+        g_rows = conn.execute('''
+            SELECT g.group_id, g.name, g.description, g.created_by, m.role
+            FROM vault_groups g
+            JOIN vault_group_members m ON g.group_id = m.group_id
+            WHERE m.user_id = ?
+            ORDER BY g.created_at DESC
+        ''', (user_id,)).fetchall()
+        groups = []
+        for g in g_rows:
+            mem_cnt = conn.execute("SELECT COUNT(*) as c FROM vault_group_members WHERE group_id = ?", (g["group_id"],)).fetchone()["c"]
+            groups.append({
+                "group_id": g["group_id"],
+                "name": g["name"],
+                "description": g["description"],
+                "role": g["role"],
+                "member_count": mem_cnt
+            })
+
+        return {"friends": friends, "pending_requests": pending, "groups": groups}
+    finally:
+        if conn:
+            conn.close()
+
+
+def create_vault_group_db(creator_id, name, description="", member_ids=None):
+    conn = None
+    try:
+        conn = get_db_connection()
+        group_id = f"grp_{uuid.uuid4().hex[:8]}"
+        now = time.time()
+        conn.execute(
+            "INSERT INTO vault_groups (group_id, name, description, created_by, created_at) VALUES (?, ?, ?, ?, ?)",
+            (group_id, name.strip(), description.strip(), creator_id, now)
+        )
+        conn.execute(
+            "INSERT INTO vault_group_members (group_id, user_id, role, joined_at) VALUES (?, ?, 'admin', ?)",
+            (group_id, creator_id, now)
+        )
+        for mid in set(member_ids or []):
+            if mid and mid != creator_id:
+                conn.execute(
+                    "INSERT INTO vault_group_members (group_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)",
+                    (group_id, mid, now)
+                )
+        conn.commit()
+        return group_id
+    finally:
+        if conn:
+            conn.close()
+
+
+def share_vault_item_db(owner_id, targets, item_payload):
+    """targets = [{'type': 'user'|'group', 'id': '...'}]"""
+    conn = None
+    try:
+        conn = get_db_connection()
+        now = time.time()
+        for t in targets:
+            t_type = t.get("type")
+            t_id = t.get("id")
+            if not t_type or not t_id:
+                continue
+            share_id = f"shr_{uuid.uuid4().hex[:10]}"
+            conn.execute('''
+                INSERT INTO shared_vault_items
+                (share_id, owner_id, target_type, target_id, item_type, item_name, item_path, file_type, size, provider, cloud_id, account_id, account_name, storage_id, remote_path, allow_print, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ''', (
+                share_id, owner_id, t_type, t_id,
+                item_payload.get("type", "file"),
+                item_payload.get("name", "Shared Item"),
+                item_payload.get("item_path", ""),
+                item_payload.get("file_type", "pdf"),
+                int(item_payload.get("size", 0)),
+                item_payload.get("provider", "google"),
+                item_payload.get("cloud_id", ""),
+                item_payload.get("account_id", ""),
+                item_payload.get("account_name", "Shared Vault"),
+                item_payload.get("storage_id", ""),
+                item_payload.get("remote_path", ""),
+                1 if item_payload.get("allow_print", True) else 0,
+                now
+            ))
+        conn.commit()
+        record_sync_event_db("live_share", item_payload.get("name", "Shared Item"), "Shared Circle")
+        return True
+    finally:
+        if conn:
+            conn.close()
+
+
+def get_shared_items_for_user_db(user_id):
+    conn = None
+    try:
+        conn = get_db_connection()
+        g_rows = conn.execute("SELECT group_id FROM vault_group_members WHERE user_id = ?", (user_id,)).fetchall()
+        group_ids = [r["group_id"] for r in g_rows]
+
+        placeholders = ",".join(["?"] * len(group_ids)) if group_ids else "''"
+        query = f'''
+            SELECT s.*,
+                   u.full_name as owner_name,
+                   u.email as owner_email,
+                   tu.full_name as target_user_name,
+                   tu.email as target_user_email,
+                   vg.name as target_group_name
+            FROM shared_vault_items s
+            LEFT JOIN users u ON s.owner_id = u.user_id
+            LEFT JOIN users tu ON (s.target_type = 'user' AND s.target_id = tu.user_id)
+            LEFT JOIN vault_groups vg ON (s.target_type = 'group' AND s.target_id = vg.group_id)
+            WHERE (s.target_type = 'user' AND (s.target_id = ? OR s.owner_id = ?))
+               OR (s.target_type = 'group' AND s.target_id IN ({placeholders}))
+            ORDER BY s.created_at DESC
+        '''
+        params = [user_id, user_id] + group_ids
+        rows = conn.execute(query, params).fetchall()
+        results = []
+        for r in rows:
+            item = dict(r)
+            item["is_owner"] = (item.get("owner_id") == user_id)
+            if item["target_type"] == "group":
+                item["target_display_name"] = item.get("target_group_name") or "Group"
+            else:
+                item["target_display_name"] = (
+                    item.get("target_user_name")
+                    or (item.get("target_user_email") or "").split("@")[0]
+                    or "Friend"
+                )
+            results.append(item)
+        return results
+    finally:
+        if conn:
+            conn.close()
+
+
+def revoke_shared_item_db(share_id, user_id=None):
+    conn = None
+    try:
+        conn = get_db_connection()
+        row = conn.execute(
+            "SELECT item_name, owner_id FROM shared_vault_items WHERE share_id = ?",
+            (share_id,)
+        ).fetchone()
+        if not row:
+            return False
+
+        if user_id and row["owner_id"] and row["owner_id"] != user_id and user_id != "admin":
+            return False
+
+        conn.execute("DELETE FROM shared_vault_items WHERE share_id = ?", (share_id,))
+        conn.commit()
+        record_sync_event_db("live_unshare", row["item_name"] or "Shared Item", "Shared Circle")
+        return True
     finally:
         if conn:
             conn.close()

@@ -24,6 +24,11 @@
       <span class="rail-btn-left"><i class="ri-folder-shield-2-line"></i> All Vault Files</span>
     </button>
 
+    <button id="nav-shared-files-btn" class="rail-btn master-only-nav" onclick="openSharedCircleExplorer('all', '', 'Shared Files'); toggleMobileSidebar(false);">
+      <span class="rail-btn-left"><i class="ri-folder-shared-line" style="color:#a855f7;"></i> Shared Files</span>
+      <span class="queue-count-badge" id="sidebar-shared-files-count">0</span>
+    </button>
+
     <!-- Google Drive Expandable Provider Group -->
     <div class="sidebar-provider-group">
       <button class="rail-btn" onclick="toggleSidebarProviderDrawer('google')">
@@ -64,6 +69,40 @@
       <span class="rail-btn-left"><i class="ri-printer-cloud-line"></i> To Be Printed</span>
       <span class="queue-count-badge" id="sidebar-print-queue-count">0</span>
     </button>
+
+    <div class="rail-section-label master-only-nav">People &amp; Groups</div>
+
+    <!-- Groups Expandable Drawer -->
+    <div class="sidebar-provider-group master-only-nav">
+      <button type="button" class="rail-btn" onclick="toggleSidebarProviderDrawer('groups')">
+        <span class="rail-btn-left"><i class="ri-team-fill" style="color:#a855f7;"></i> Groups</span>
+        <span style="display:flex;align-items:center;gap:6px;">
+          <span class="queue-count-badge" id="sidebar-groups-count">0</span>
+          <i class="ri-arrow-down-s-line" id="sidebar-arrow-groups" style="transition:0.2s;"></i>
+        </span>
+      </button>
+      <div id="sidebar-accounts-groups" class="sidebar-nested-accounts">
+        <div class="nested-acc-item" onclick="openSocialCircleModal('groups'); toggleMobileSidebar(false);">
+          <span><i class="ri-add-circle-line"></i> Create Group</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- People (Friends) Expandable Drawer -->
+    <div class="sidebar-provider-group master-only-nav">
+      <button type="button" class="rail-btn" onclick="toggleSidebarProviderDrawer('people')">
+        <span class="rail-btn-left"><i class="ri-user-shared-2-fill" style="color:#10b981;"></i> Add People</span>
+        <span style="display:flex;align-items:center;gap:6px;">
+          <span class="queue-count-badge" id="sidebar-people-count">0</span>
+          <i class="ri-arrow-down-s-line" id="sidebar-arrow-people" style="transition:0.2s;"></i>
+        </span>
+      </button>
+      <div id="sidebar-accounts-people" class="sidebar-nested-accounts">
+        <div class="nested-acc-item" onclick="openSocialCircleModal('people'); toggleMobileSidebar(false);">
+          <span><i class="ri-user-add-line"></i> Find &amp; Add People</span>
+        </div>
+      </div>
+    </div>
 
     <div class="rail-section-label master-only-nav">Cloud &amp; Hosting</div>
     <button class="rail-btn master-only-nav" onclick="openCloudDriveManager(true); toggleMobileSidebar(false);">

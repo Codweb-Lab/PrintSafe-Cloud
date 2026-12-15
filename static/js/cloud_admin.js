@@ -259,7 +259,7 @@ async function bootAuthenticatedDashboard() {
     // Parallel fast local-DB fetch + non-blocking background cloud delta sync
     Promise.allSettled([
       loadPrintQueue(),
-      Promise.all([loadConnectedCloudAccounts(), loadConnectedRemoteStorages()]).finally(() => {
+      Promise.all([loadConnectedCloudAccounts(), loadConnectedRemoteStorages(), typeof loadSocialCircleData === "function" ? loadSocialCircleData() : Promise.resolve()]).finally(() => {
         setSidebarCloudLoadingState(false);
         expandAllSidebarDriveDrawersInQrMode();
         if (window.activeWorkspaceTab === "dashboard" && typeof renderCloudlyDashboardOverview === "function") {
@@ -716,6 +716,7 @@ async function handleIncomingSyncEvent(ev) {
         renderCurrentFolderLevel();
       }
     }
+    if (typeof loadSocialCircleData === "function") await loadSocialCircleData();
     showToast(`📲 Instant Sync: "${ev.filename}" (${ev.folder_path})`, "success");
   }
 }

@@ -1220,3 +1220,209 @@ body, html {
     grid-template-columns: 1fr;
   }
 }
+
+/* ========================================================================
+   👥 PEOPLE, GROUPS & LIVE SHARING MODALS (vault_core.css)
+   ======================================================================== */
+.ps-social-modal-backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.7);
+  z-index: 100050;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.ps-social-modal-card {
+  background: var(--surface-card);
+  color: var(--text-title);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  max-width: 520px;
+  width: 100%;
+  max-height: 86vh;
+  display: flex;
+  flex-direction: column;
+  box-shadow: var(--card-shadow);
+  overflow: hidden;
+  animation: psSocialModalPop 0.18s ease-out;
+}
+
+.ps-social-modal-card.ps-social-modal-sm {
+  max-width: 460px;
+}
+
+@keyframes psSocialModalPop {
+  from { opacity: 0; transform: scale(0.96) translateY(6px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.ps-social-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.ps-social-modal-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-title);
+}
+
+.ps-social-modal-title i {
+  color: var(--accent);
+}
+
+.ps-social-modal-close {
+  background: none;
+  border: none;
+  color: var(--text-sub);
+  font-size: 20px;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 8px;
+  transition: 0.15s;
+}
+
+.ps-social-modal-close:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.ps-social-modal-tabs {
+  display: flex;
+  gap: 8px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-app);
+  flex-wrap: wrap;
+}
+
+.ps-social-modal-body {
+  padding: 18px 20px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.ps-social-helper-text {
+  font-size: 12px;
+  color: var(--text-sub);
+  margin: 0 0 10px 0;
+  line-height: 1.45;
+}
+
+.ps-social-field-group {
+  margin-bottom: 12px;
+}
+
+.ps-social-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-sub);
+  display: block;
+  margin-bottom: 4px;
+}
+
+.ps-social-input {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: var(--radius-btn);
+  border: 1px solid var(--border);
+  background: var(--bg-app);
+  color: var(--text-title);
+  font-size: 13px;
+  outline: none;
+  transition: border-color 0.15s;
+}
+
+.ps-social-input:focus {
+  border-color: var(--accent);
+}
+
+.ps-social-pending-box {
+  margin-bottom: 12px;
+}
+
+.ps-social-list-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ps-social-empty-hint {
+  text-align: center;
+  color: var(--text-sub);
+  font-size: 12.5px;
+  padding: 18px;
+}
+
+.ps-social-checklist-box {
+  max-height: 195px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-btn);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+  background: var(--bg-app);
+}
+
+.ps-social-item-banner {
+  padding: 10px 12px;
+  border-radius: var(--radius-btn);
+  background: var(--accent-soft);
+  border: 1px solid var(--border);
+  font-size: 13px;
+  font-weight: 700;
+  margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-title);
+}
+
+.ps-social-perm-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 12px;
+  border-radius: var(--radius-btn);
+  background: var(--bg-app);
+  border: 1px solid var(--border);
+  margin-bottom: 14px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.ps-social-submit-full {
+  width: 100%;
+  padding: 11px 14px;
+  border-radius: var(--radius-btn);
+  font-weight: 700;
+  cursor: pointer;
+  justify-content: center;
+}
+
+.ps-social-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.ps-social-btn-send {
+  padding: 9px 16px;
+  border-radius: var(--radius-btn);
+  font-weight: 700;
+  cursor: pointer;
+}

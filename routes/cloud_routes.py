@@ -309,15 +309,15 @@ def list_connected_cloud_accounts():
                 """
             ).fetchall()
         else:
-            rows = conn.execute(
-                """
-                SELECT account_id, provider, custom_name, email, is_enabled, token_status, created_at
-                FROM cloud_accounts
-                WHERE owner_id = ? OR owner_id = 'admin' OR owner_id = 'user' OR owner_id IS NULL
-                ORDER BY created_at DESC
-                """,
-                (owner_id,)
-            ).fetchall()
+         rows = conn.execute(
+             """
+             SELECT account_id, provider, custom_name, email, is_enabled, token_status, created_at
+             FROM cloud_accounts
+             WHERE owner_id = ?
+             ORDER BY created_at DESC
+             """,
+             (owner_id,)
+         ).fetchall()
 
         accounts = []
         for r in rows:
@@ -905,22 +905,22 @@ def mount_cloud_asset_to_vault():
 
 @cloud_bp.route('/api/cloud/unmount', methods=['POST'])
 def unmount_cloud_asset_from_vault():
-    """Unmounts an already mounted Google Drive or OneDrive folder/file and broadcasts live sync."""
     if not session.get('is_authenticated'):
         return jsonify({"error": "Unauthorized"}), 403
 
     data = request.get_json(silent=True) or {}
     cloud_id = (data.get('cloud_id') or '').strip()
     name = (data.get('name') or '').strip()
+    owner_id = session.get('user_id')
 
     conn = None
     try:
         conn = get_db_connection()
         if cloud_id:
-            conn.execute("DELETE FROM imported_assets WHERE cloud_id = ?", (cloud_id,))
-            conn.execute("DELETE FROM print_queue WHERE cloud_id = ?", (cloud_id,))
+            conn.execute("DELETE FROM imported_assets WHERE cloud_id = ? AND owner_id = ?", (cloud_id, owner_id))
+            conn.execute("DELETE FROM print_queue WHERE cloud_id = ? AND owner_id = ?", (cloud_id, owner_id))
         if name:
-            conn.execute("DELETE FROM imported_assets WHERE name = ?", (name,))
+            conn.execute("DELETE FROM imported_assets WHERE name = ? AND owner_id = ?", (name, owner_id))
         conn.commit()
         record_sync_event_db('cloud_unmounted', name or cloud_id, 'Cloud Drive')
         return jsonify({"success": True, "message": f'"{name or "Item"}" unmounted from Vault!'})

@@ -435,3 +435,106 @@
     </button>
   </div>
 </div>
+
+<!-- 👥 ADD PEOPLE & CREATE GROUPS MODAL -->
+<div id="social-circle-modal" class="ps-social-modal-backdrop" onclick="if(event.target===this) closeSocialCircleModal()">
+  <div class="ps-social-modal-card">
+    <div class="ps-social-modal-header">
+      <h3 class="ps-social-modal-title">
+        <i class="ri-team-fill"></i> People &amp; Vault Groups
+      </h3>
+      <button type="button" class="ps-social-modal-close" onclick="closeSocialCircleModal()">
+        <i class="ri-close-line"></i>
+      </button>
+    </div>
+
+    <!-- Tabs: Add People | Create Group | My Circle -->
+    <div class="ps-social-modal-tabs">
+      <button type="button" id="sc-tab-people" class="filter-pill active" onclick="switchSocialCircleTab('people')">
+        <i class="ri-user-add-line"></i> Add People
+      </button>
+      <button type="button" id="sc-tab-groups" class="filter-pill" onclick="switchSocialCircleTab('groups')">
+        <i class="ri-folder-shared-line"></i> Create Group
+      </button>
+      <button type="button" id="sc-tab-circle" class="filter-pill" onclick="switchSocialCircleTab('circle')">
+        <i class="ri-contacts-book-2-line"></i> My Circle (<span id="sc-circle-total-badge">0</span>)
+      </button>
+    </div>
+
+    <div class="ps-social-modal-body">
+      <!-- TAB 1: ADD PEOPLE -->
+      <div id="sc-panel-people">
+        <p class="ps-social-helper-text">
+          Search registered PrintSafe Cloud users by Name, Email, or User ID to connect and share files live.
+        </p>
+        <div class="ps-social-field-group">
+          <input type="text" id="sc-user-search-input" class="ps-social-input" placeholder="Enter friend's email or name..." oninput="searchSocialUsersLive(this.value)" />
+        </div>
+        <div id="sc-pending-requests-box" class="ps-social-pending-box"></div>
+        <div id="sc-user-search-results" class="ps-social-list-stack">
+          <div class="ps-social-empty-hint">Type at least 2 characters to search users...</div>
+        </div>
+      </div>
+
+      <!-- TAB 2: CREATE GROUP -->
+      <div id="sc-panel-groups" style="display:none;">
+        <div class="ps-social-field-group">
+          <label class="ps-social-label">Group Name *</label>
+          <input type="text" id="sc-group-name-input" class="ps-social-input" placeholder="e.g., Family Docs, Office Print Team" />
+        </div>
+        <div class="ps-social-field-group">
+          <label class="ps-social-label">Description (Optional)</label>
+          <input type="text" id="sc-group-desc-input" class="ps-social-input" placeholder="Short note about this shared group..." />
+        </div>
+        <div class="ps-social-field-group">
+          <label class="ps-social-label">Select Connected Friends to Add</label>
+          <div id="sc-group-member-picker" class="ps-social-checklist-box"></div>
+        </div>
+        <button type="button" class="btn-primary ps-social-submit-full" onclick="submitCreateVaultGroup()">
+          <i class="ri-add-circle-line"></i> Create Shared Group
+        </button>
+      </div>
+
+      <!-- TAB 3: MY CIRCLE -->
+      <div id="sc-panel-circle" style="display:none;">
+        <div id="sc-my-circle-list" class="ps-social-list-stack"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 📤 LIVE SHARE FILE / FOLDER MODAL -->
+<div id="live-share-item-modal" class="ps-social-modal-backdrop" onclick="if(event.target===this) closeLiveShareModal()">
+  <div class="ps-social-modal-card ps-social-modal-sm">
+    <div class="ps-social-modal-header">
+      <h3 class="ps-social-modal-title">
+        <i class="ri-share-forward-fill"></i> Share Live with People / Group
+      </h3>
+      <button type="button" class="ps-social-modal-close" onclick="closeLiveShareModal()">
+        <i class="ri-close-line"></i>
+      </button>
+    </div>
+
+    <div class="ps-social-modal-body">
+      <div id="live-share-item-banner" class="ps-social-item-banner"></div>
+
+      <label class="ps-social-label">Select Friends or Groups:</label>
+      <div id="live-share-targets-list" class="ps-social-checklist-box"></div>
+
+      <div class="ps-social-perm-row">
+        <span><i class="ri-printer-line" style="color:var(--accent);"></i> Allow Vector Printing</span>
+        <label class="switch-toggle">
+          <input type="checkbox" id="live-share-allow-print" checked />
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div class="ps-social-modal-footer">
+        <button type="button" class="btn-acc-action" onclick="closeLiveShareModal()">Cancel</button>
+        <button type="button" class="btn-primary ps-social-btn-send" onclick="submitLiveShareAction()">
+          <i class="ri-send-plane-fill"></i> Share Live Now
+        </button>
+      </div>
+    </div>
+  </div>
+</div>

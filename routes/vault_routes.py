@@ -37,8 +37,8 @@ def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 
 
-def _resolve_cloud_upload_target(cloud_folder_id: str, account_id: str, provider: str, target_folder: str):
-    """Resolves missing account_id/provider/cloud_folder_id from imported_assets & cloud_accounts DB."""
+def _resolve_cloud_upload_target(cloud_folder_id: str, account_id: str, provider: str, target_folder: str, owner_id: str = None):
+    """Resolves missing account_id/provider/cloud_folder_id scoped to the active owner_id."""
     conn = None
     try:
         conn = get_db_connection()
@@ -54,17 +54,24 @@ def _resolve_cloud_upload_target(cloud_folder_id: str, account_id: str, provider
 
         root_name = (target_folder.split('/')[0] if target_folder else '').strip()
         if root_name:
-            asset = conn.execute(
-                "SELECT cloud_id, account_id, provider FROM imported_assets WHERE name = ? LIMIT 1",
-                (root_name,)
-            ).fetchone()
+            if owner_id:
+                asset = conn.execute(
+                    "SELECT cloud_id, account_id, provider FROM imported_assets WHERE name = ? AND owner_id = ? LIMIT 1",
+                    (root_name, owner_id)
+                ).fetchone()
+            else:
+                asset = conn.execute(
+                    "SELECT cloud_id, account_id, provider FROM imported_assets WHERE name = ? LIMIT 1",
+                    (root_name,)
+                ).fetchone()
+
             if asset:
                 acc_id = asset['account_id']
                 prov = (asset['provider'] or provider or 'google').lower()
                 if not acc_id:
                     acc_row = conn.execute(
-                        "SELECT account_id FROM cloud_accounts WHERE provider = ? AND is_enabled = 1 LIMIT 1",
-                        (prov,)
+                        "SELECT account_id FROM cloud_accounts WHERE provider = ? AND owner_id = ? AND is_enabled = 1 LIMIT 1",
+                        (prov, owner_id)
                     ).fetchone()
                     acc_id = acc_row['account_id'] if acc_row else ''
                 if acc_id:
@@ -72,12 +79,13 @@ def _resolve_cloud_upload_target(cloud_folder_id: str, account_id: str, provider
 
         if provider in ('google', 'onedrive'):
             acc_row = conn.execute(
-                "SELECT account_id, provider FROM cloud_accounts WHERE provider = ? AND is_enabled = 1 LIMIT 1",
-                (provider,)
+                "SELECT account_id, provider FROM cloud_accounts WHERE provider = ? AND owner_id = ? AND is_enabled = 1 LIMIT 1",
+                (provider, owner_id)
             ).fetchone()
         else:
             acc_row = conn.execute(
-                "SELECT account_id, provider FROM cloud_accounts WHERE is_enabled = 1 LIMIT 1"
+                "SELECT account_id, provider FROM cloud_accounts WHERE owner_id = ? AND is_enabled = 1 LIMIT 1",
+                (owner_id,)
             ).fetchone()
 
         if acc_row:
@@ -91,7 +99,7 @@ def _resolve_cloud_upload_target(cloud_folder_id: str, account_id: str, provider
     return cloud_folder_id, account_id, provider
 
 
-def _append_item_to_imported_assets_db(account_id: str, provider: str, target_folder: str, new_item: dict):
+def _append_item_to_imported_assets_db(account_id: str, provider: str, target_folder: str, new_item: dict, owner_id: str = None):
     """Persists newly uploaded files or created folders directly inside imported_assets.children_data in SQLite."""
     if not new_item or not provider:
         return
@@ -102,6 +110,11 @@ def _append_item_to_imported_assets_db(account_id: str, provider: str, target_fo
             rows = conn.execute(
                 "SELECT cloud_id, name, children_data FROM imported_assets WHERE type = 'folder' AND account_id = ?",
                 (account_id,)
+            ).fetchall()
+        elif owner_id:
+            rows = conn.execute(
+                "SELECT cloud_id, name, children_data FROM imported_assets WHERE type = 'folder' AND provider = ? AND owner_id = ?",
+                (provider, owner_id)
             ).fetchall()
         else:
             rows = conn.execute(
@@ -163,35 +176,25 @@ def _append_item_to_imported_assets_db(account_id: str, provider: str, target_fo
 # ========================================================================
 @vault_bp.route('/api/remote-storage', methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
 def manage_remote_storage():
-    """Manages SFTP/FTP connections in SQLite including enable/disable toggle and purges orphaned entries on delete."""
+    """Manages SFTP/FTP connections in SQLite strictly isolated per owner_id."""
     if not session.get('is_authenticated'):
         return jsonify({"error": "Unauthorized"}), 403
 
     owner_id = session.get('user_id', 'user')
-    is_qr = session.get('login_type') == 'qr_restricted'
     conn = None
     try:
         conn = get_db_connection()
 
         if request.method == 'GET':
-            if is_qr:
-                rows = conn.execute(
-                    """
-                    SELECT storage_id, label, protocol, host, port, username, base_path, is_enabled
-                    FROM remote_storages
-                    ORDER BY created_at DESC
-                    """
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    """
-                    SELECT storage_id, label, protocol, host, port, username, base_path, is_enabled
-                    FROM remote_storages
-                    WHERE owner_id = ? OR owner_id = 'user' OR owner_id IS NULL
-                    ORDER BY created_at DESC
-                    """,
-                    (owner_id,)
-                ).fetchall()
+            rows = conn.execute(
+                """
+                SELECT storage_id, label, protocol, host, port, username, base_path, is_enabled
+                FROM remote_storages
+                WHERE owner_id = ?
+                ORDER BY created_at DESC
+                """,
+                (owner_id,)
+            ).fetchall()
             return jsonify({"storages": [dict(r) for r in rows]})
 
         data = request.get_json(silent=True) or {}
@@ -211,7 +214,7 @@ def manage_remote_storage():
             dup = conn.execute(
                 """
                 SELECT storage_id FROM remote_storages
-                WHERE (owner_id = ? OR owner_id = 'user')
+                WHERE owner_id = ?
                   AND protocol = ? AND host = ? AND port = ? AND username = ? AND base_path = ?
                 """,
                 (owner_id, protocol, host, port, username, base_path)
@@ -238,7 +241,10 @@ def manage_remote_storage():
 
         if request.method == 'PUT':
             sid = data.get('storage_id')
-            existing = conn.execute("SELECT * FROM remote_storages WHERE storage_id = ?", (sid,)).fetchone()
+            existing = conn.execute(
+                "SELECT * FROM remote_storages WHERE storage_id = ? AND owner_id = ?",
+                (sid, owner_id)
+            ).fetchone()
             if not existing:
                 return jsonify({"success": False, "error": "Storage record not found"}), 404
 
@@ -260,9 +266,9 @@ def manage_remote_storage():
 
             conn.execute('''
                 UPDATE remote_storages
-                SET owner_id = ?, label = ?, protocol = ?, host = ?, port = ?, username = ?, encrypted_secret = ?, base_path = ?
-                WHERE storage_id = ?
-            ''', (owner_id, label, protocol, host, port, username, enc_secret, base_path, sid))
+                SET label = ?, protocol = ?, host = ?, port = ?, username = ?, encrypted_secret = ?, base_path = ?
+                WHERE storage_id = ? AND owner_id = ?
+            ''', (label, protocol, host, port, username, enc_secret, base_path, sid, owner_id))
             conn.commit()
             record_sync_event_db('storage_updated', label, f"{protocol.upper()} • {host}")
             return jsonify({"success": True, "message": "Hosting storage updated!", "new_label": label})
@@ -272,8 +278,14 @@ def manage_remote_storage():
             if not sid:
                 return jsonify({"success": False, "error": "Storage ID required"}), 400
             is_enabled = 1 if data.get('is_enabled') else 0
-            row = conn.execute("SELECT label FROM remote_storages WHERE storage_id = ?", (sid,)).fetchone()
-            conn.execute("UPDATE remote_storages SET is_enabled = ? WHERE storage_id = ?", (is_enabled, sid))
+            row = conn.execute(
+                "SELECT label FROM remote_storages WHERE storage_id = ? AND owner_id = ?",
+                (sid, owner_id)
+            ).fetchone()
+            conn.execute(
+                "UPDATE remote_storages SET is_enabled = ? WHERE storage_id = ? AND owner_id = ?",
+                (is_enabled, sid, owner_id)
+            )
             conn.commit()
             lbl = row['label'] if row and row['label'] else sid
             record_sync_event_db('storage_toggled', lbl, 'Enabled' if is_enabled else 'Disabled')
@@ -283,16 +295,19 @@ def manage_remote_storage():
             sid = (data.get('storage_id') or '').strip()
             deleted_label = "Hosting Storage"
             if sid == 'all':
-                conn.execute("DELETE FROM remote_storages WHERE owner_id = ? OR owner_id = 'user' OR owner_id IS NULL", (owner_id,))
-                conn.execute("DELETE FROM imported_assets WHERE provider IN ('ftp', 'sftp')")
-                conn.execute("DELETE FROM print_queue WHERE provider IN ('ftp', 'sftp')")
+                conn.execute("DELETE FROM remote_storages WHERE owner_id = ?", (owner_id,))
+                conn.execute("DELETE FROM imported_assets WHERE provider IN ('ftp', 'sftp') AND owner_id = ?", (owner_id,))
+                conn.execute("DELETE FROM print_queue WHERE provider IN ('ftp', 'sftp') AND owner_id = ?", (owner_id,))
             elif sid:
-                row = conn.execute("SELECT label FROM remote_storages WHERE storage_id = ?", (sid,)).fetchone()
-                conn.execute("DELETE FROM remote_storages WHERE storage_id = ?", (sid,))
-                conn.execute("DELETE FROM imported_assets WHERE account_id = ?", (sid,))
+                row = conn.execute(
+                    "SELECT label FROM remote_storages WHERE storage_id = ? AND owner_id = ?",
+                    (sid, owner_id)
+                ).fetchone()
+                conn.execute("DELETE FROM remote_storages WHERE storage_id = ? AND owner_id = ?", (sid, owner_id))
+                conn.execute("DELETE FROM imported_assets WHERE account_id = ? AND owner_id = ?", (sid, owner_id))
                 if row and row['label']:
                     deleted_label = row['label']
-                    conn.execute("DELETE FROM print_queue WHERE account_name = ?", (row['label'],))
+                    conn.execute("DELETE FROM print_queue WHERE account_name = ? AND owner_id = ?", (row['label'], owner_id))
             conn.commit()
             record_sync_event_db('storage_unmounted', deleted_label, 'Hosting Storage')
             return jsonify({"success": True, "message": "Hosting storage permanently deleted!"})
@@ -307,17 +322,21 @@ def manage_remote_storage():
 
 @vault_bp.route('/api/remote-storage/fetch/<storage_id>', methods=['POST'])
 def browse_remote_storage_directory(storage_id):
-    """Fetches immediate directory items of an SFTP/FTP server with Mount status for the right-side Explorer Drawer."""
+    """Fetches immediate directory items of an SFTP/FTP server with Mount status scoped to owner_id."""
     if not session.get('is_authenticated'):
         return jsonify({"error": "Unauthorized"}), 403
 
+    owner_id = session.get('user_id', 'user')
     data = request.get_json(silent=True) or {}
     folder_path = (data.get('folder_id') or '').strip()
 
     conn = None
     try:
         conn = get_db_connection()
-        row = conn.execute("SELECT * FROM remote_storages WHERE storage_id = ?", (storage_id,)).fetchone()
+        row = conn.execute(
+            "SELECT * FROM remote_storages WHERE storage_id = ? AND owner_id = ?",
+            (storage_id, owner_id)
+        ).fetchone()
         if not row:
             return jsonify({"authenticated": False, "error": "Hosting server not found"}), 404
 
@@ -327,7 +346,10 @@ def browse_remote_storage_directory(storage_id):
         rem_copy['base_path'] = target_dir
 
         mounted_ids = set()
-        for r in conn.execute("SELECT cloud_id FROM imported_assets WHERE account_id = ?", (storage_id,)).fetchall():
+        for r in conn.execute(
+            "SELECT cloud_id FROM imported_assets WHERE account_id = ? AND owner_id = ?",
+            (storage_id, owner_id)
+        ).fetchall():
             if r['cloud_id']:
                 mounted_ids.add(r['cloud_id'])
 
@@ -356,7 +378,7 @@ def browse_remote_storage_directory(storage_id):
 
 @vault_bp.route('/api/remote-storage/import', methods=['POST'])
 def mount_remote_storage_asset():
-    """Mounts a specific SFTP/FTP folder or file into PrintSafe Vault."""
+    """Mounts a specific SFTP/FTP folder or file into PrintSafe Vault for the active owner_id."""
     if not session.get('is_authenticated'):
         return jsonify({"error": "Unauthorized"}), 403
 
@@ -374,7 +396,10 @@ def mount_remote_storage_asset():
     conn = None
     try:
         conn = get_db_connection()
-        row = conn.execute("SELECT * FROM remote_storages WHERE storage_id = ?", (storage_id,)).fetchone()
+        row = conn.execute(
+            "SELECT * FROM remote_storages WHERE storage_id = ? AND owner_id = ?",
+            (storage_id, owner_id)
+        ).fetchone()
         if not row:
             return jsonify({"success": False, "error": "Hosting server not found"}), 404
 
@@ -418,9 +443,11 @@ def mount_remote_storage_asset():
 # ========================================================================
 @vault_bp.route('/api/vault/remove-mounted', methods=['POST'])
 def remove_mounted_asset():
-    """Unmounts a mounted Cloud/Hosting root asset from the user's workspace view."""
+    """Unmounts a mounted Cloud/Hosting root asset strictly for the current owner_id."""
     if not session.get('is_authenticated'):
         return jsonify({"error": "Unauthorized"}), 403
+
+    owner_id = session.get('user_id')
     data = request.get_json(silent=True) or {}
     name = (data.get('name') or '').strip()
     cloud_id = (data.get('cloud_id') or '').strip()
@@ -430,18 +457,19 @@ def remove_mounted_asset():
     try:
         conn = get_db_connection()
         if storage_id:
-            conn.execute("DELETE FROM remote_storages WHERE storage_id = ?", (storage_id,))
+            conn.execute("DELETE FROM remote_storages WHERE storage_id = ? AND owner_id = ?", (storage_id, owner_id))
         if cloud_id:
-            conn.execute("DELETE FROM imported_assets WHERE cloud_id = ?", (cloud_id,))
+            conn.execute("DELETE FROM imported_assets WHERE cloud_id = ? AND owner_id = ?", (cloud_id, owner_id))
         if name:
-            conn.execute("DELETE FROM imported_assets WHERE name = ?", (name,))
-            conn.execute("DELETE FROM remote_storages WHERE label = ?", (name,))
-            conn.execute("DELETE FROM print_queue WHERE account_name = ? OR name = ?", (name, name))
+            conn.execute("DELETE FROM imported_assets WHERE name = ? AND owner_id = ?", (name, owner_id))
+            conn.execute("DELETE FROM remote_storages WHERE label = ? AND owner_id = ?", (name, owner_id))
+            conn.execute("DELETE FROM print_queue WHERE (account_name = ? OR name = ?) AND owner_id = ?", (name, name, owner_id))
         conn.commit()
 
-        for root, dirs, _ in os.walk(DOCUMENTS_DIR):
-            if name in dirs:
-                shutil.rmtree(os.path.join(root, name), ignore_errors=True)
+        if owner_id:
+            user_dir = os.path.join(DOCUMENTS_DIR, secure_filename(owner_id), name)
+            if name and os.path.isdir(user_dir):
+                shutil.rmtree(user_dir, ignore_errors=True)
 
         record_sync_event_db('cloud_unmounted', name or cloud_id or storage_id, 'Vault')
         return jsonify({"success": True, "message": f'"{name}" unmounted from Vault!'})
@@ -459,6 +487,7 @@ def delete_vault_file():
     if not session.get('is_authenticated') or session.get('login_type') == 'qr_restricted':
         return jsonify({"success": False, "error": "Unauthorized or Restricted Mode!"}), 403
 
+    owner_id = session.get('user_id')
     data = request.get_json(silent=True) or {}
     provider = (data.get('provider') or 'local').lower()
     relative_path = (data.get('filename') or '').strip()
@@ -472,7 +501,10 @@ def delete_vault_file():
             conn = None
             try:
                 conn = get_db_connection()
-                row = conn.execute("SELECT * FROM remote_storages WHERE storage_id = ?", (storage_id,)).fetchone()
+                row = conn.execute(
+                    "SELECT * FROM remote_storages WHERE storage_id = ? AND owner_id = ?",
+                    (storage_id, owner_id)
+                ).fetchone()
                 if not row:
                     return jsonify({"success": False, "error": "Hosting storage configuration not found."}), 404
                 delete_remote_file(dict(row), remote_path)
@@ -482,8 +514,8 @@ def delete_vault_file():
 
         elif provider in ('google', 'onedrive') and cloud_id:
             acc = get_cloud_account_db(account_id) if account_id else get_first_enabled_cloud_account_db()
-            if not acc:
-                return jsonify({"success": False, "error": "Cloud account not linked or disabled."}), 404
+            if not acc or (acc.get('owner_id') and acc.get('owner_id') != owner_id):
+                return jsonify({"success": False, "error": "Cloud account not linked or unauthorized."}), 403
             token = get_valid_account_token(acc['account_id'])
             if not token:
                 return jsonify({"success": False, "error": "Cloud session expired. Reconnect account first."}), 401
@@ -501,8 +533,8 @@ def delete_vault_file():
             conn = None
             try:
                 conn = get_db_connection()
-                conn.execute("DELETE FROM imported_assets WHERE cloud_id = ?", (cloud_id,))
-                for asset in conn.execute("SELECT cloud_id, children_data FROM imported_assets").fetchall():
+                conn.execute("DELETE FROM imported_assets WHERE cloud_id = ? AND owner_id = ?", (cloud_id, owner_id))
+                for asset in conn.execute("SELECT cloud_id, children_data FROM imported_assets WHERE owner_id = ?", (owner_id,)).fetchall():
                     if asset['children_data'] and cloud_id in asset['children_data']:
                         def prune_tree(nodes):
                             cleaned = []
@@ -514,7 +546,10 @@ def delete_vault_file():
                                 cleaned.append(n)
                             return cleaned
                         updated = prune_tree(json.loads(asset['children_data']))
-                        conn.execute("UPDATE imported_assets SET children_data = ? WHERE cloud_id = ?", (json.dumps(updated), asset['cloud_id']))
+                        conn.execute(
+                            "UPDATE imported_assets SET children_data = ? WHERE cloud_id = ? AND owner_id = ?",
+                            (json.dumps(updated), asset['cloud_id'], owner_id)
+                        )
                 conn.commit()
             finally:
                 if conn:
@@ -545,14 +580,16 @@ def delete_vault_file():
 # ========================================================================
 @vault_bp.route('/api/print-queue', methods=['GET', 'POST', 'DELETE'])
 def manage_print_queue():
-    """Handles reading, adding, and removing files from the To Be Printed wishlist."""
+    """Handles reading, adding, and removing files from the To Be Printed wishlist per user."""
     if not session.get('is_authenticated'):
         return jsonify({"error": "Unauthorized"}), 403
+    owner_id = session.get('user_id', 'user')
     try:
         if request.method == 'GET':
-            return jsonify({"items": get_print_queue_db()})
+            return jsonify({"items": get_print_queue_db(owner_id)})
         data = request.get_json(silent=True) or {}
         if request.method == 'POST':
+            data['owner_id'] = owner_id
             add_to_print_queue_db(data)
             record_sync_event_db('print_queue_updated', data.get('name', 'Document'), 'To Be Printed')
             return jsonify({"success": True})
@@ -573,6 +610,7 @@ def upload_file_to_vault():
     if 'file' not in request.files:
         return jsonify({"success": False, "error": "No file selected"}), 400
 
+    owner_id = session.get('user_id')
     file = request.files['file']
     target_folder = request.form.get('folder_path', '').strip('/')
     storage_id = (request.form.get('storage_id') or '').strip()
@@ -594,7 +632,10 @@ def upload_file_to_vault():
         conn = None
         try:
             conn = get_db_connection()
-            row = conn.execute("SELECT * FROM remote_storages WHERE storage_id = ?", (storage_id,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM remote_storages WHERE storage_id = ? AND owner_id = ?",
+                (storage_id, owner_id)
+            ).fetchone()
             if not row:
                 return jsonify({"success": False, "error": "Remote storage not found"}), 404
             row_dict = dict(row)
@@ -622,7 +663,7 @@ def upload_file_to_vault():
                 conn.close()
 
     cloud_folder_id, account_id, provider = _resolve_cloud_upload_target(
-        raw_cloud_folder_id, raw_account_id, raw_provider, target_folder
+        raw_cloud_folder_id, raw_account_id, raw_provider, target_folder, owner_id
     )
 
     if cloud_folder_id and account_id and provider in ('google', 'onedrive'):
@@ -692,7 +733,7 @@ def upload_file_to_vault():
                 "provider": provider,
                 "account_name": acc_label
             }
-            _append_item_to_imported_assets_db(account_id, provider, target_folder, file_item_payload)
+            _append_item_to_imported_assets_db(account_id, provider, target_folder, file_item_payload, owner_id)
             invalidate_cloud_dir_cache(account_id)
             record_sync_event_db('file_uploaded', filename, target_folder or acc_label)
             return jsonify({
@@ -715,6 +756,7 @@ def create_vault_subfolder():
     if not session.get('is_authenticated') or session.get('login_type') == 'qr_restricted':
         return jsonify({"success": False, "error": "Unauthorized Access!"}), 403
 
+    owner_id = session.get('user_id')
     data = request.get_json(silent=True) or {}
     folder_name = secure_filename((data.get('folder_name') or '').strip()) or f"Scan_{int(time.time())}"
     target_folder = (data.get('folder_path') or '').strip('/')
@@ -728,7 +770,10 @@ def create_vault_subfolder():
         conn = None
         try:
             conn = get_db_connection()
-            row = conn.execute("SELECT * FROM remote_storages WHERE storage_id = ?", (storage_id,)).fetchone()
+            row = conn.execute(
+                "SELECT * FROM remote_storages WHERE storage_id = ? AND owner_id = ?",
+                (storage_id, owner_id)
+            ).fetchone()
             if not row:
                 return jsonify({"success": False, "error": "Remote storage not found."}), 404
             row_dict = dict(row)
@@ -776,7 +821,7 @@ def create_vault_subfolder():
                 conn.close()
 
     cloud_folder_id, account_id, provider = _resolve_cloud_upload_target(
-        raw_cloud_folder_id, raw_account_id, raw_provider, target_folder
+        raw_cloud_folder_id, raw_account_id, raw_provider, target_folder, owner_id
     )
 
     if account_id and provider in ('google', 'onedrive'):
@@ -832,7 +877,7 @@ def create_vault_subfolder():
                 "account_name": acc_label,
                 "children": []
             }
-            _append_item_to_imported_assets_db(account_id, provider, target_folder, folder_item_payload)
+            _append_item_to_imported_assets_db(account_id, provider, target_folder, folder_item_payload, owner_id)
             invalidate_cloud_dir_cache(account_id)
             record_sync_event_db('folder_created', folder_name, target_folder or acc_label)
             return jsonify({
@@ -846,11 +891,11 @@ def create_vault_subfolder():
 
 
 # ========================================================================
-# 📂 FETCH USER VAULT TREE & IN-MEMORY STREAMING
+# 📂 FETCH USER VAULT TREE & IN-MEMORY STREAMING (STRICTLY OWNER-SCOPED)
 # ========================================================================
 @vault_bp.route('/fetch-vault-list', methods=['POST'])
 def fetch_vault_list():
-    """Builds the unified directory tree from User Vault, Cloud Drives, and Active SFTP/FTP."""
+    """Builds the unified directory tree strictly scoped to the logged-in user's owner_id."""
     from routes.cloud_routes import get_valid_account_token
     data = request.get_json(silent=True) or {}
     session_id = data.get('session_id') or session.get('session_id')
@@ -873,7 +918,6 @@ def fetch_vault_list():
         return jsonify({"error": "Unauthorized Access!"}), 403
 
     owner_id = session.get('user_id', 'shared')
-    is_qr = session.get('login_type') == 'qr_restricted'
     vault_tree = []
 
     user_root = os.path.join(DOCUMENTS_DIR, secure_filename(owner_id))
@@ -905,7 +949,10 @@ def fetch_vault_list():
     conn_rem = None
     try:
         conn_rem = get_db_connection()
-        for r in conn_rem.execute("SELECT storage_id, is_enabled FROM remote_storages").fetchall():
+        for r in conn_rem.execute(
+            "SELECT storage_id, is_enabled FROM remote_storages WHERE owner_id = ?",
+            (owner_id,)
+        ).fetchall():
             if r["is_enabled"]:
                 enabled_sftp_ids.add(r["storage_id"])
             else:
@@ -921,7 +968,16 @@ def fetch_vault_list():
         disabled_providers = set()
         enabled_providers = set()
 
-        for r in get_all_cloud_accounts_db():
+        conn_acc = get_db_connection()
+        try:
+            user_cloud_accs = conn_acc.execute(
+                "SELECT * FROM cloud_accounts WHERE owner_id = ?",
+                (owner_id,)
+            ).fetchall()
+        finally:
+            conn_acc.close()
+
+        for r in user_cloud_accs:
             acc_id = r["account_id"]
             is_en = bool(r["is_enabled"])
             prov = (r["provider"] or "google").lower()
@@ -938,7 +994,7 @@ def fetch_vault_list():
                 "provider": prov
             }
 
-        for row in get_all_imported_assets_db():
+        for row in get_all_imported_assets_db(owner_id):
             acc_id = row["account_id"]
             prov = (row["provider"] or "google").lower()
 
@@ -1005,16 +1061,13 @@ def fetch_vault_list():
     conn = None
     try:
         conn = get_db_connection()
-        if is_qr:
-            remotes = conn.execute("SELECT * FROM remote_storages WHERE is_enabled = 1").fetchall()
-        else:
-            remotes = conn.execute(
-                """
-                SELECT * FROM remote_storages
-                WHERE (owner_id = ? OR owner_id = 'user' OR owner_id IS NULL) AND is_enabled = 1
-                """,
-                (owner_id,)
-            ).fetchall()
+        remotes = conn.execute(
+            """
+            SELECT * FROM remote_storages
+            WHERE owner_id = ? AND is_enabled = 1
+            """,
+            (owner_id,)
+        ).fetchall()
         for rem in remotes:
             rem_dict = dict(rem)
             children = list_remote_directory(rem_dict)
@@ -1037,7 +1090,7 @@ def fetch_vault_list():
 
 @vault_bp.route('/fetch-file-data', methods=['POST'])
 def fetch_file_data():
-    """Streams file bytes from Hosting SFTP/FTP, Cloud Drives, or User Encrypted Vault."""
+    """Streams file bytes from Hosting SFTP/FTP, Cloud Drives, or User Encrypted Vault (including shared items)."""
     from routes.cloud_routes import get_valid_account_token
     if not session.get('is_authenticated'):
         return jsonify({"error": "Unauthorized Access!"}), 403

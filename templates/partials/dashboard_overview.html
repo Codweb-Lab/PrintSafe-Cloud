@@ -14,6 +14,9 @@
         <button type="button" class="ps-dash-btn-primary" onclick="switchToVaultExplorerFromDash('all')">
           <i class="ri-folder-shield-2-line"></i> Open Vault
         </button>
+        <button type="button" class="ps-dash-btn-outline master-only-nav" onclick="openSocialCircleModal('people')">
+          <i class="ri-user-add-line"></i> Add People / Group
+        </button>
       </div>
     </div>
 
@@ -36,6 +39,17 @@
         <button type="button" class="ps-dash-link-btn" onclick="switchToVaultExplorerFromDash('all')">See More</button>
       </div>
       <div class="ps-dash-recent-grid" id="dash-recent-grid"></div>
+    </div>
+
+    <!-- Live Shared With You & Groups Section -->
+    <div class="ps-dash-section master-only-nav">
+      <div class="ps-dash-section-head">
+        <h3>Shared With You &amp; Groups (Live)</h3>
+        <button type="button" class="ps-dash-link-btn" onclick="openSharedCircleExplorer('all')">View All</button>
+      </div>
+      <div class="ps-dash-recent-grid" id="dash-live-shared-grid">
+        <div style="grid-column:1/-1;text-align:center;padding:18px;color:var(--text-sub);font-size:12.5px;">No live shared files or folders yet.</div>
+      </div>
     </div>
   </div>
 

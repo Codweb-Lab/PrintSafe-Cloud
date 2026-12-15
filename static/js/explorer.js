@@ -22,7 +22,6 @@ function formatCombinedCapacity(bytes) {
   const val = num / Math.pow(1024, idx);
   if (idx === 0) return `${Math.round(val)} B`;
 
-  // If TB value has sub-0.01 fractional GB (e.g., 5 TB + 5 GB = 5.00488 TB), show 3 decimals cleanly
   const twoDec = val.toFixed(2);
   if (idx === 4 && twoDec.endsWith(".00") && val > Math.floor(val)) {
     return `${val.toFixed(3)} ${units[idx]}`;
@@ -329,6 +328,7 @@ document.addEventListener(
 // 🔍 FILTER, SORT & VIEW MODE CONTROLLERS
 // ========================================================================
 function applyQuickTypeFilter(type, el) {
+  window.activeSocialFilter = null;
   currentFilterType = type;
   document.querySelectorAll(".filter-pill").forEach((p) => p.classList.remove("active"));
   if (el) el.classList.add("active");
@@ -441,6 +441,11 @@ function openPrintQueueView() {
 // 📁 FOLDER LEVEL RENDERER (TILE & LIST MODES)
 // ========================================================================
 function renderCurrentFolderLevel() {
+  if (window.activeSocialFilter && typeof renderSharedCircleItemsInExplorer === "function") {
+    renderSharedCircleItemsInExplorer();
+    return;
+  }
+
   const grid = document.getElementById("main-explorer-grid");
   const pathDisplay = document.getElementById("current-folder-path-display");
   const backBtn = document.getElementById("back-folder-btn");
@@ -585,6 +590,10 @@ function renderCurrentFolderLevel() {
       const relativeFilePath =
         item.item_path || (currentFolderNavigation.length > 0 ? currentFolderNavigation.join("/") + "/" + item.name : item.name);
       const inQueue = !isFolder && isItemInPrintQueue(relativeFilePath);
+      const sharedBadgeHtml =
+        typeof getSharedBadgeForVaultItem === "function"
+          ? getSharedBadgeForVaultItem(item, relativeFilePath)
+          : "";
 
       row.innerHTML = `
         <div style="flex:2;display:flex;align-items:center;gap:12px;overflow:hidden;">
@@ -593,7 +602,10 @@ function renderCurrentFolderLevel() {
           </div>
           <span class="file-name" style="font-weight:600;">${displayName}</span>
         </div>
-        <div style="flex:1;">${getProviderBadgeHTML(item)}</div>
+        <div style="flex:1;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          ${getProviderBadgeHTML(item)}
+          ${sharedBadgeHtml}
+        </div>
         <div style="width:90px;font-size:12px;color:var(--text-sub);text-transform:uppercase;">${isFolder ? "Folder" : item.file_type}</div>
         <div style="width:90px;text-align:right;display:flex;align-items:center;justify-content:flex-end;gap:8px;">
           ${!isFolder ? `
@@ -636,6 +648,10 @@ function renderCurrentFolderLevel() {
       const relativeFilePath =
         item.item_path || (currentFolderNavigation.length > 0 ? currentFolderNavigation.join("/") + "/" + item.name : item.name);
       const inQueue = !isFolder && isItemInPrintQueue(relativeFilePath);
+      const sharedBadgeHtml =
+        typeof getSharedBadgeForVaultItem === "function"
+          ? getSharedBadgeForVaultItem(item, relativeFilePath)
+          : "";
 
       if (isFolder) {
         card.innerHTML = `
@@ -643,10 +659,11 @@ function renderCurrentFolderLevel() {
             ${buildFolderThumbnailHtml(item, iconClass, iconColor)}
             ${getFolderEdgeCloudBadgeHTML(item)}
           </div>
-          <div class="file-info" style="flex-direction:column;align-items:center;text-align:center;gap:3px;">
+          <div class="file-info" style="flex-direction:column;align-items:center;text-align:center;gap:4px;">
             <span class="ps-marquee-wrap" title="${displayName}" style="width:100%;">
               <span class="ps-marquee-track" style="font-weight:700;font-size:13.5px;color:var(--text-title);">${displayName}</span>
             </span>
+            ${sharedBadgeHtml}
             ${item.is_expired ? `<span style="font-size:10.5px;color:#ef4444;font-weight:700;">Session Expired · Reconnect</span>` : ""}
           </div>
         `;
@@ -665,9 +682,12 @@ function renderCurrentFolderLevel() {
                 <span class="ps-marquee-track" style="font-weight:700;">${displayName}</span>
               </span>
             </div>
-            <div style="display:flex;align-items:center;justify-content:space-between;width:100%;">
-              ${getProviderBadgeHTML(item)}
-              <span style="font-size:10.5px;color:var(--text-sub);font-weight:600;">${formatFileSize(item.size)}</span>
+            <div style="display:flex;align-items:center;justify-content:space-between;width:100%;gap:4px;">
+              <div style="display:flex;align-items:center;gap:4px;overflow:hidden;">
+                ${getProviderBadgeHTML(item)}
+                ${sharedBadgeHtml}
+              </div>
+              <span style="font-size:10.5px;color:var(--text-sub);font-weight:600;flex-shrink:0;">${formatFileSize(item.size)}</span>
             </div>
           </div>
         `;
@@ -701,7 +721,7 @@ function getProviderBadgeHTML(item) {
   else if (prov === "sftp" || prov === "ftp") iconClass = "ri-server-fill";
 
   return `
-    <span style="display:inline-flex;align-items:center;gap:4px;font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:99px;background:var(--accent-soft);color:var(--accent);border:1px solid rgba(56,189,248,0.28);max-width:165px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${accLabel}">
+    <span style="display:inline-flex;align-items:center;gap:4px;font-size:10.5px;font-weight:700;padding:2px 8px;border-radius:99px;background:var(--accent-soft);color:var(--accent);border:1px solid rgba(56,189,248,0.28);max-width:140px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${accLabel}">
       <i class="${iconClass}" style="font-size:11px;flex-shrink:0;"></i>
       <span style="overflow:hidden;text-overflow:ellipsis;">${accLabel}</span>
     </span>
@@ -709,6 +729,7 @@ function getProviderBadgeHTML(item) {
 }
 
 function filterVaultByAccount(provider, accountId = null, el = null) {
+  window.activeSocialFilter = null;
   window.activeWorkspaceTab = "explorer";
   const dashView = document.getElementById("cloudly-dashboard-view");
   const explorerView = document.getElementById("file-manager-dashboard");
@@ -914,6 +935,10 @@ function openCustomContextMenu(e, item, relativePath, domElement) {
   const inQueue = !isFolder && isItemInPrintQueue(relativePath);
   const isRestricted = sessionLoginType === "qr_restricted";
   const canUploadHere = !isRestricted && Boolean(getActiveUploadFolderContext());
+  const outgoingShares =
+    typeof getOutgoingSharesForVaultItem === "function"
+      ? getOutgoingSharesForVaultItem(item, relativePath)
+      : [];
 
   menu.innerHTML = `
     <div class="ctx-header">
@@ -947,6 +972,16 @@ function openCustomContextMenu(e, item, relativePath, domElement) {
     </div>
     ${!isRestricted ? `
       <div class="ctx-divider"></div>
+      <div class="ctx-item" onclick="hideCustomContextMenu(); openLiveShareModal(contextMenuTargetItem.item, contextMenuTargetItem.relativePath);">
+        <i class="ri-share-forward-fill" style="color:#a855f7;"></i>
+        <span>Share with People / Group</span>
+      </div>
+      ${outgoingShares.length > 0 ? `
+        <div class="ctx-item" onclick="hideCustomContextMenu(); openSharedRecipientsModal(contextMenuTargetItem.item, contextMenuTargetItem.relativePath);">
+          <i class="ri-group-line" style="color:#10b981;"></i>
+          <span>Shared With (${outgoingShares.length})</span>
+        </div>
+      ` : ""}
       ${canUploadHere ? `
         <div class="ctx-item" onclick="document.getElementById('vault-file-uploader').click(); hideCustomContextMenu();">
           <i class="ri-upload-cloud-2-line"></i>
@@ -973,7 +1008,7 @@ function openCustomContextMenu(e, item, relativePath, domElement) {
 
   menu.style.display = "block";
   menu.style.left = `${Math.min(e.clientX, window.innerWidth - 245)}px`;
-  menu.style.top = `${Math.min(e.clientY, window.innerHeight - 280)}px`;
+  menu.style.top = `${Math.min(e.clientY, window.innerHeight - 300)}px`;
 }
 
 function hideCustomContextMenu() {
@@ -1301,7 +1336,6 @@ function renderCloudlyDashboardOverview() {
   }
   walkNodes(globalVaultTree || []);
 
-  // Aggregate combined storage per provider across ALL connected accounts
   const gAccs = (connectedAccountsList || []).filter((a) => a.provider === "google" && a.is_enabled !== false);
   const oAccs = (connectedAccountsList || []).filter((a) => a.provider === "onedrive" && a.is_enabled !== false);
   const sServs = (connectedRemoteStoragesList || []).filter((s) => s.is_enabled !== false);
@@ -1315,7 +1349,6 @@ function renderCloudlyDashboardOverview() {
   const oFilesCount = allFiles.filter((f) => (f.provider || "").toLowerCase() === "onedrive").length;
   const sFilesCount = allFiles.filter((f) => ["sftp", "ftp"].includes((f.provider || "").toLowerCase())).length;
 
-  // 1. Render Cloud-Wise Combined Usage / Total Cards
   const statsGrid = document.getElementById("dash-provider-cards");
   if (statsGrid) {
     const gPct = gTotal > 0 ? Math.min(100, Math.round((gUsed / gTotal) * 100)) : 0;
@@ -1395,7 +1428,6 @@ function renderCloudlyDashboardOverview() {
       .join("");
   }
 
-  // 2. Render Mounted Folders (Theme-Aware + Bottom-Right Cloud Pill + Marquee Name Scroll)
   const foldersGrid = document.getElementById("dash-folders-grid");
   const cloudlyMode = isCloudlyBentoActive();
   if (foldersGrid) {
@@ -1419,6 +1451,7 @@ function renderCloudlyDashboardOverview() {
               ${getFolderEdgeCloudBadgeHTML(f)}
             </div>
             <span class="ps-marquee-wrap" title="${dName}" style="font-weight:700;font-size:13.5px;color:var(--text-title);width:100%;">
+              ${typeof getSharedBadgeForVaultItem === "function" ? getSharedBadgeForVaultItem(f, f.name) : ""}
               <span class="ps-marquee-track">${dName}</span>
             </span>
           </div>`;
@@ -1430,7 +1463,6 @@ function renderCloudlyDashboardOverview() {
     }
   }
 
-  // 3. Render "Recent" Compact Grid (Folders & Files with Date and Time + Marquee)
   const recentGrid = document.getElementById("dash-recent-grid");
   if (recentGrid) {
     const nowLabel = new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
@@ -1479,6 +1511,7 @@ function renderCloudlyDashboardOverview() {
                 <span class="ps-marquee-track">${titleLabel}</span>
               </span>
               <div class="ps-recent-sub">
+              ${typeof getSharedBadgeForVaultItem === "function" ? getSharedBadgeForVaultItem(item, item._relPath) : ""}
                 <span>${sizeText}</span>
                 <span>•</span>
                 <span>${dateText}</span>
@@ -1493,7 +1526,6 @@ function renderCloudlyDashboardOverview() {
     }
   }
 
-  // 4. Update Combined Storage Donut Chart
   const combinedUsed = gUsed + oUsed + sftpUsedBytes + localUsedBytes;
   const combinedTotal = gTotal + oTotal;
   const totalItemsPill = document.getElementById("dash-total-items-pill");
@@ -1637,6 +1669,7 @@ function renderCloudlyDashboardOverview() {
 }
 
 function openDashFolderInExplorer(folderName) {
+  window.activeSocialFilter = null;
   switchToVaultExplorerFromDash("all");
   currentFolderNavigation = [folderName];
   renderCurrentFolderLevel();
