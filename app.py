@@ -4,6 +4,13 @@ import requests
 from flask import Flask
 from dotenv import load_dotenv
 from db_setup import init_db
+import socket
+import urllib3.util.connection as urllib3_cn
+
+def _allowed_gai_family():
+    return socket.AF_INET
+
+urllib3_cn.allowed_gai_family = _allowed_gai_family
 
 if not hasattr(requests.Response, 'status_ok'):
     requests.Response.status_ok = property(lambda self: self.ok)
