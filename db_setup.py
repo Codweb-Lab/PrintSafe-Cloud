@@ -239,7 +239,7 @@ def init_db():
                 VALUES (?, ?, ?, ?, ?)
             ''', (f_key, f_name, f_desc, f_def, time.time()))
 
-        # 11. User Notification Center Table
+        # 11. User Notification Center Table (with actionable deep-link url support)
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS notifications (
                 notif_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -247,10 +247,15 @@ def init_db():
                 title TEXT,
                 message TEXT,
                 category TEXT DEFAULT 'feature',
+                action_url TEXT DEFAULT '/',
                 is_read INTEGER DEFAULT 0,
                 created_at REAL
             )
         ''')
+        cursor.execute("PRAGMA table_info(notifications)")
+        n_cols = [c[1] for c in cursor.fetchall()]
+        if "action_url" not in n_cols:
+            cursor.execute("ALTER TABLE notifications ADD COLUMN action_url TEXT DEFAULT '/'")
 
         # 12. User Friend Connections (Add People)
         cursor.execute('''
@@ -396,13 +401,14 @@ def get_feature_flags_map_db():
     return {f["feature_key"]: bool(f["is_enabled"]) for f in get_all_feature_flags_db()}
 
 
-def push_notification_db(target_user_id, title, message, category="system"):
+def push_notification_db(target_user_id, title, message, category="system", action_url="/"):
     conn = None
+    target_url = action_url or "/"
     try:
         conn = get_db_connection()
         conn.execute(
-            "INSERT INTO notifications (target_user_id, title, message, category, is_read, created_at) VALUES (?, ?, ?, ?, 0, ?)",
-            (target_user_id, title, message, category, time.time())
+            "INSERT INTO notifications (target_user_id, title, message, category, action_url, is_read, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)",
+            (target_user_id, title, message, category, target_url, time.time())
         )
         conn.commit()
     except sqlite3.Error as e:
@@ -411,15 +417,16 @@ def push_notification_db(target_user_id, title, message, category="system"):
         if conn:
             conn.close()
 
-    # Trigger Real-Time Mobile Web Push Notification
+    # Trigger Real-Time Mobile Web Push Notification with Actionable Deep-Link URL
     try:
         from push_service import send_push_to_user, send_push_to_all_users
         if str(target_user_id) == "all":
-            send_push_to_all_users(title, message, url="/", tag=f"ps-{category}")
+            send_push_to_all_users(title, message, url=target_url, tag=f"ps-{category}")
         elif target_user_id:
-            send_push_to_user(str(target_user_id), title, message, url="/", tag=f"ps-{category}")
+            send_push_to_user(str(target_user_id), title, message, url=target_url, tag=f"ps-{category}")
     except Exception:
         pass
+
 
 def toggle_feature_flag_db(feature_key, is_enabled):
     conn = None
@@ -440,7 +447,8 @@ def toggle_feature_flag_db(feature_key, is_enabled):
                 "all",
                 f"New Feature Enabled: {row['feature_name']}",
                 row["description"] or f"{row['feature_name']} is now available in your workspace!",
-                "feature"
+                "feature",
+                action_url=f"/?open=feature&key={feature_key}"
             )
         return True
     except sqlite3.Error as e:
@@ -941,7 +949,13 @@ def send_friend_request_db(sender_id, receiver_id):
         sender = conn.execute("SELECT full_name, email FROM users WHERE user_id = ?", (sender_id,)).fetchone()
         s_name = (sender["full_name"] or sender["email"]) if sender else "Someone"
         conn.commit()
-        push_notification_db(receiver_id, "New Friend Request", f"{s_name} wants to connect with you on PrintSafe Cloud.", "social")
+        push_notification_db(
+            receiver_id,
+            "New Friend Request",
+            f"{s_name} wants to connect with you on PrintSafe Cloud.",
+            "social",
+            action_url=f"/?open=connections&tab=requests&id={conn_id}"
+        )
         return True, "Connection request sent!"
     finally:
         if conn:
@@ -1049,12 +1063,14 @@ def create_vault_group_db(creator_id, name, description="", member_ids=None):
                 mid,
                 f"Added to Group: {clean_name}",
                 f"{creator_label} added you to the vault group '{clean_name}'.",
-                "social"
+                "social",
+                action_url=f"/?open=connections&tab=groups&id={group_id}"
             )
         return group_id
     finally:
         if conn:
             conn.close()
+
 
 def share_vault_item_db(owner_id, targets, item_payload):
     """targets = [{'type': 'user'|'group', 'id': '...'}]"""
@@ -1062,6 +1078,8 @@ def share_vault_item_db(owner_id, targets, item_payload):
     recipient_uids = set()
     owner_label = "A peer"
     item_name = item_payload.get("name", "Shared Item")
+    item_type = item_payload.get("type", "file")
+    last_share_id = ""
     try:
         conn = get_db_connection()
         now = time.time()
@@ -1077,13 +1095,14 @@ def share_vault_item_db(owner_id, targets, item_payload):
             if not t_type or not t_id:
                 continue
             share_id = f"shr_{uuid.uuid4().hex[:10]}"
+            last_share_id = share_id
             conn.execute('''
                 INSERT INTO shared_vault_items
                 (share_id, owner_id, target_type, target_id, item_type, item_name, item_path, file_type, size, provider, cloud_id, account_id, account_name, storage_id, remote_path, cached_children, allow_print, created_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''', (
                 share_id, owner_id, t_type, t_id,
-                item_payload.get("type", "file"),
+                item_type,
                 item_name,
                 item_payload.get("item_path", ""),
                 item_payload.get("file_type", "pdf"),
@@ -1117,12 +1136,14 @@ def share_vault_item_db(owner_id, targets, item_payload):
                 r_uid,
                 "New Shared Document",
                 f"{owner_label} shared '{item_name}' with you.",
-                "social"
+                "social",
+                action_url=f"/?open=shared&id={last_share_id}&type={item_type}"
             )
         return True
     finally:
         if conn:
             conn.close()
+
 
 def _find_folder_children_in_tree(nodes, target_cloud_id="", target_name="", path_segments=None):
     """Recursively searches a mounted asset tree by path segments, cloud_id, or folder name."""
@@ -1156,6 +1177,7 @@ def _find_folder_children_in_tree(nodes, target_cloud_id="", target_name="", pat
         if nested is not None:
             return nested
     return None
+
 
 def get_shared_items_for_user_db(user_id):
     conn = None
@@ -1219,7 +1241,6 @@ def get_shared_items_for_user_db(user_id):
                 status_expired = str(ar["token_status"] or "").lower() in ("expired", "revoked", "error")
                 exp_ts = float(ar["expires_at"] or 0)
                 no_refresh = not bool(ar["refresh_token"])
-                # Expired if explicitly marked expired OR access token past expiry with no refresh token
                 acc_status_map[ar["account_id"]] = is_disabled or status_expired or (exp_ts > 0 and exp_ts < now_ts and no_refresh)
 
         results = []
@@ -1239,7 +1260,6 @@ def get_shared_items_for_user_db(user_id):
             prov = str(item.get("provider") or "").lower()
             is_drive_expired = False
             if prov in ("google", "onedrive"):
-                # If account_id exists, check its status; if account was deleted from cloud_accounts, it's also expired/disconnected
                 if acc_id:
                     is_drive_expired = acc_status_map.get(acc_id, True)
                 else:
@@ -1247,7 +1267,6 @@ def get_shared_items_for_user_db(user_id):
 
             item["owner_drive_expired"] = bool(is_drive_expired)
 
-            # Auto-create a single persistent Bell Notification for Beneficiary when Owner's drive expires
             if is_drive_expired and not item["is_owner"]:
                 notif_title = f"Shared Folder Paused: {item.get('item_name') or 'Folder'}"
                 existing_n = conn.execute(
@@ -1258,11 +1277,12 @@ def get_shared_items_for_user_db(user_id):
                     o_name = item.get("owner_name") or "The owner"
                     p_lbl = prov.upper()
                     conn.execute(
-                        "INSERT INTO notifications (target_user_id, title, message, category, is_read, created_at) VALUES (?, ?, ?, 'social', 0, ?)",
+                        "INSERT INTO notifications (target_user_id, title, message, category, action_url, is_read, created_at) VALUES (?, ?, ?, 'social', ?, 0, ?)",
                         (
                             user_id,
                             notif_title,
                             f"{o_name}'s {p_lbl} session expired. Open Shared Files to notify {o_name} to reconnect.",
+                            f"/?open=shared&id={item.get('share_id', '')}&type={item.get('item_type', 'folder')}",
                             now_ts
                         )
                     )
@@ -1297,6 +1317,7 @@ def get_shared_items_for_user_db(user_id):
     finally:
         if conn:
             conn.close()
+
 
 def revoke_shared_item_db(share_id, user_id=None):
     conn = None

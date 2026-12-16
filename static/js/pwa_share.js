@@ -756,7 +756,7 @@ async function discardIncomingSharedFiles() {
 window.discardIncomingSharedFiles = discardIncomingSharedFiles;
 
 // ========================================================================
-// 🔔 WEB PUSH SUBSCRIPTION MANAGER (ANDROID & iOS 16.4+ PWA)
+// 🔔 WEB PUSH SUBSCRIPTION & TOGGLE SWITCH MANAGER (ANDROID & iOS 16.4+)
 // ========================================================================
 function _urlBase64ToUint8Array(base64String) {
   const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
@@ -767,6 +767,23 @@ function _urlBase64ToUint8Array(base64String) {
     outputArray[i] = rawData.charCodeAt(i);
   }
   return outputArray;
+}
+
+function _updatePushUiIndicators(isActive) {
+  const toggle = document.getElementById("ps-push-toggle");
+  const label = document.getElementById("ps-push-label");
+  if (toggle) toggle.checked = Boolean(isActive);
+  if (label) label.textContent = isActive ? "Push ON" : "Push OFF";
+}
+
+async function initPushToggleState() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration("/");
+    const sub = reg ? await reg.pushManager.getSubscription() : null;
+    const isActive = Boolean(sub && Notification.permission === "granted");
+    _updatePushUiIndicators(isActive);
+  } catch (e) {}
 }
 
 async function syncPushSubscriptionWithServer(sendTestPing = false) {
@@ -781,7 +798,6 @@ async function syncPushSubscriptionWithServer(sendTestPing = false) {
   const keyRes = await fetch("/api/push/vapid-public-key");
   const { public_key } = await keyRes.json();
 
-  // Purani stale subscription clear karke fresh VAPID key se subscribe karein
   let sub = await reg.pushManager.getSubscription();
   if (sub && sendTestPing) {
     await sub.unsubscribe();
@@ -805,8 +821,7 @@ async function syncPushSubscriptionWithServer(sendTestPing = false) {
     throw new Error(saveData.error || "DB subscribe failed");
   }
 
-  const btn = document.getElementById("ps-enable-push-btn");
-  if (btn) btn.textContent = "Push Active ✓";
+  _updatePushUiIndicators(true);
 
   if (sendTestPing) {
     const testRes = await fetch("/api/push/test", { method: "POST" });
@@ -818,34 +833,113 @@ async function syncPushSubscriptionWithServer(sendTestPing = false) {
   return true;
 }
 
-async function enableMobileWebPush(event) {
-  if (event) event.stopPropagation();
-
-  try {
-    if (!("Notification" in window)) {
-      throw new Error("Notifications not supported. On iOS, first Add to Home Screen.");
+async function toggleMobileWebPush(checkbox) {
+  if (checkbox && checkbox.checked) {
+    try {
+      if (!("Notification" in window)) {
+        throw new Error("Notifications not supported. On iOS, first Add to Home Screen.");
+      }
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        throw new Error("Permission status: " + permission + ". Enable in Phone App Settings.");
+      }
+      await syncPushSubscriptionWithServer(true);
+      if (typeof showToast === "function") {
+        showToast("Push Active! Check your phone notification bar.", "success");
+      }
+    } catch (err) {
+      _updatePushUiIndicators(false);
+      if (typeof showToast === "function") {
+        showToast("Push Error: " + (err.message || err), "error");
+      }
     }
-
-    const permission = await Notification.requestPermission();
-    if (permission !== "granted") {
-      throw new Error("Permission status: " + permission + ". Enable in Phone App Settings.");
-    }
-
-    await syncPushSubscriptionWithServer(true);
-    if (typeof showToast === "function") {
-      showToast("Push Active! Check your phone notification bar.", "success");
-    }
-  } catch (err) {
-    if (typeof showToast === "function") {
-      showToast("Push Error: " + (err.message || err), "error");
+  } else {
+    try {
+      const reg = await navigator.serviceWorker.getRegistration("/");
+      const sub = reg ? await reg.pushManager.getSubscription() : null;
+      if (sub) {
+        await fetch("/api/push/unsubscribe", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ endpoint: sub.endpoint })
+        }).catch(() => {});
+        await sub.unsubscribe();
+      }
+      _updatePushUiIndicators(false);
+      if (typeof showToast === "function") {
+        showToast("Mobile push notifications turned off.", "info");
+      }
+    } catch (err) {
+      _updatePushUiIndicators(true);
     }
   }
+}
+window.toggleMobileWebPush = toggleMobileWebPush;
+
+async function enableMobileWebPush(event) {
+  if (event) event.stopPropagation();
+  await toggleMobileWebPush({ checked: true });
 }
 window.enableMobileWebPush = enableMobileWebPush;
 
 // Auto-refresh subscription silently if permission was already granted
-window.addEventListener("load", () => {
+window.addEventListener("load", async () => {
+  await initPushToggleState();
   if ("Notification" in window && Notification.permission === "granted") {
     syncPushSubscriptionWithServer(false).catch(() => {});
   }
+});
+
+// ========================================================================
+// 🎯 ACTIONABLE NOTIFICATION DEEP-LINK ROUTER
+// ========================================================================
+function handleNotificationDeepLink(rawUrl = null) {
+  let targetSearch = window.location.search;
+  if (rawUrl) {
+    try {
+      const parsed = new URL(rawUrl, window.location.origin);
+      targetSearch = parsed.search;
+    } catch (e) {}
+  }
+
+  const params = new URLSearchParams(targetSearch);
+  const openTarget = params.get("open");
+  if (!openTarget) return false;
+
+  const id = params.get("id");
+  const type = params.get("type");
+  const key = params.get("key");
+
+  if (openTarget === "shared") {
+    if (typeof switchMainTab === "function") {
+      switchMainTab("shared");
+    } else if (typeof selectNavCategory === "function") {
+      selectNavCategory("shared");
+    }
+    if (id && typeof openSharedItemById === "function") {
+      setTimeout(() => openSharedItemById(id, type), 350);
+    }
+  } else if (openTarget === "connections") {
+    if (typeof openSocialModal === "function") {
+      openSocialModal("requests");
+    } else if (typeof openConnectionsModal === "function") {
+      openConnectionsModal("requests");
+    }
+  } else if (openTarget === "feature") {
+    if (typeof openFeatureHighlight === "function") {
+      openFeatureHighlight(key);
+    } else if (typeof openSettingsModal === "function") {
+      openSettingsModal(key);
+    }
+  }
+
+  if (!rawUrl && window.location.search.includes("open=")) {
+    window.history.replaceState({}, document.title, window.location.pathname);
+  }
+  return true;
+}
+window.handleNotificationDeepLink = handleNotificationDeepLink;
+
+document.addEventListener("DOMContentLoaded", () => {
+  setTimeout(() => handleNotificationDeepLink(), 250);
 });

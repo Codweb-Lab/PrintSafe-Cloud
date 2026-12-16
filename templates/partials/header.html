@@ -37,9 +37,11 @@
           <div style="font-weight: 800; font-size: 13px; display: flex; align-items: center; gap: 6px; color: var(--text-title);">
             <i class="ri-notification-3-fill" style="color: var(--accent);"></i> Notifications
           </div>
-          <button type="button" id="ps-enable-push-btn" onclick="enableMobileWebPush(event)" style="background: var(--accent-soft); border: 1px solid var(--accent); color: var(--accent); border-radius: 6px; padding: 2px 7px; font-size: 10.5px; font-weight: 700; cursor: pointer;">
-            Enable Push
-          </button>
+          <label class="ps-push-switch" title="Toggle Mobile Push Notifications" onclick="event.stopPropagation()">
+  <input type="checkbox" id="ps-push-toggle" onchange="toggleMobileWebPush(this)">
+  <span class="ps-push-slider"></span>
+  <span class="ps-push-label" id="ps-push-label">Push</span>
+</label>
           <button type="button" onclick="markAllNotificationsRead(event)" style="background: none; border: none; color: var(--accent); font-size: 11px; font-weight: 700; cursor: pointer;">
             Mark all read
           </button>

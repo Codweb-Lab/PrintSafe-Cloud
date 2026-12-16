@@ -193,10 +193,11 @@ def subscribe_web_push():
 
 
 @app.route('/api/push/unsubscribe', methods=['POST'])
-def unsubscribe_web_push():
+def api_push_unsubscribe():
     data = request.get_json(silent=True) or {}
-    endpoint = data.get("endpoint", "")
+    endpoint = (data.get('endpoint') or '').strip()
     if endpoint:
+        from push_service import remove_user_push_subscription
         remove_user_push_subscription(endpoint)
     return jsonify({"success": True})
 
