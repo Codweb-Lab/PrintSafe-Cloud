@@ -3,13 +3,22 @@ import json
 import base64
 import sqlite3
 from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 from pywebpush import webpush, WebPushException
-from py_vapid import Vapid
+from db_setup import get_system_config_db
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "printsafe_vault.db")
 VAPID_FILE = os.path.join(BASE_DIR, ".vapid_keys.json")
-VAPID_CLAIMS = {"sub": "mailto:admin@printsafe.cloud"}
+
+
+def _get_vapid_claims():
+    """Fetches the configured no-reply/SMTP email directly from the SQLite system_config table."""
+    email = (
+        get_system_config_db("smtp_user")
+        or "admin@printsafe.cloud"
+    ).strip()
+    return {"sub": f"mailto:{email}"}
 
 
 def get_or_create_vapid_keys():
@@ -17,19 +26,25 @@ def get_or_create_vapid_keys():
         try:
             with open(VAPID_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
-                if data.get("public_key") and data.get("private_key"):
+                pub = data.get("public_key", "")
+                priv = data.get("private_key", "")
+                if pub and "BEGIN PRIVATE KEY" in priv:
+                    serialization.load_pem_private_key(priv.encode("utf-8"), password=None)
                     return data
         except Exception:
             pass
 
-    vapid = Vapid()
-    vapid.generate_keys()
-    raw_pub = vapid.public_key.public_bytes(
+    private_key_obj = ec.generate_private_key(ec.SECP256R1())
+    raw_pub = private_key_obj.public_key().public_bytes(
         encoding=serialization.Encoding.X962,
         format=serialization.PublicFormat.UncompressedPoint,
     )
     pub_b64 = base64.urlsafe_b64encode(raw_pub).rstrip(b"=").decode("utf-8")
-    priv_pem = vapid.private_pem().decode("utf-8")
+    priv_pem = private_key_obj.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    ).decode("utf-8")
 
     keys = {"public_key": pub_b64, "private_key": priv_pem}
     with open(VAPID_FILE, "w", encoding="utf-8") as f:
@@ -93,6 +108,7 @@ def send_push_to_user(user_id: str, title: str, body: str, url: str = "/", tag: 
     """Sends a real-time Web Push notification and returns detailed delivery results."""
     init_push_db()
     keys = get_or_create_vapid_keys()
+    claims = _get_vapid_claims()
 
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
@@ -127,7 +143,7 @@ def send_push_to_user(user_id: str, title: str, body: str, url: str = "/", tag: 
                 subscription_info=sub_obj,
                 data=payload,
                 vapid_private_key=keys["private_key"],
-                vapid_claims=VAPID_CLAIMS,
+                vapid_claims=claims,
             )
             sent_count += 1
             print(f"[WEB PUSH] Delivered to {row['endpoint'][:45]}...")
@@ -145,6 +161,7 @@ def send_push_to_user(user_id: str, title: str, body: str, url: str = "/", tag: 
 
     return {"sent": sent_count, "total": len(rows), "errors": errors}
 
+
 def send_push_to_all_users(title: str, body: str, url: str = "/", tag: str = "printsafe-broadcast"):
     """Sends a Web Push notification to all subscribed users (used when target_user_id == 'all')."""
     init_push_db()
@@ -154,5 +171,6 @@ def send_push_to_all_users(title: str, body: str, url: str = "/", tag: str = "pr
 
     total_sent = 0
     for r in rows:
-        total_sent += send_push_to_user(r[0], title, body, url=url, tag=tag)
+        res = send_push_to_user(r[0], title, body, url=url, tag=tag)
+        total_sent += res.get("sent", 0) if isinstance(res, dict) else int(res or 0)
     return total_sent
