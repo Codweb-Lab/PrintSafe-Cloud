@@ -411,6 +411,15 @@ def push_notification_db(target_user_id, title, message, category="system"):
         if conn:
             conn.close()
 
+    # Trigger Real-Time Mobile Web Push Notification
+    try:
+        from push_service import send_push_to_user, send_push_to_all_users
+        if str(target_user_id) == "all":
+            send_push_to_all_users(title, message, url="/", tag=f"ps-{category}")
+        elif target_user_id:
+            send_push_to_user(str(target_user_id), title, message, url="/", tag=f"ps-{category}")
+    except Exception:
+        pass
 
 def toggle_feature_flag_db(feature_key, is_enabled):
     conn = None
@@ -1010,38 +1019,58 @@ def get_user_social_circle_db(user_id):
 
 def create_vault_group_db(creator_id, name, description="", member_ids=None):
     conn = None
+    clean_name = name.strip()
+    added_members = [mid for mid in set(member_ids or []) if mid and mid != creator_id]
+    creator_label = "Someone"
     try:
         conn = get_db_connection()
         group_id = f"grp_{uuid.uuid4().hex[:8]}"
         now = time.time()
         conn.execute(
             "INSERT INTO vault_groups (group_id, name, description, created_by, created_at) VALUES (?, ?, ?, ?, ?)",
-            (group_id, name.strip(), description.strip(), creator_id, now)
+            (group_id, clean_name, description.strip(), creator_id, now)
         )
         conn.execute(
             "INSERT INTO vault_group_members (group_id, user_id, role, joined_at) VALUES (?, ?, 'admin', ?)",
             (group_id, creator_id, now)
         )
-        for mid in set(member_ids or []):
-            if mid and mid != creator_id:
-                conn.execute(
-                    "INSERT INTO vault_group_members (group_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)",
-                    (group_id, mid, now)
-                )
+        for mid in added_members:
+            conn.execute(
+                "INSERT INTO vault_group_members (group_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)",
+                (group_id, mid, now)
+            )
+        c_row = conn.execute("SELECT full_name, email FROM users WHERE user_id = ?", (creator_id,)).fetchone()
+        if c_row:
+            creator_label = c_row["full_name"] or c_row["email"].split("@")[0]
         conn.commit()
+
+        for mid in added_members:
+            push_notification_db(
+                mid,
+                f"Added to Group: {clean_name}",
+                f"{creator_label} added you to the vault group '{clean_name}'.",
+                "social"
+            )
         return group_id
     finally:
         if conn:
             conn.close()
 
-
 def share_vault_item_db(owner_id, targets, item_payload):
     """targets = [{'type': 'user'|'group', 'id': '...'}]"""
     conn = None
+    recipient_uids = set()
+    owner_label = "A peer"
+    item_name = item_payload.get("name", "Shared Item")
     try:
         conn = get_db_connection()
         now = time.time()
         cached_children_json = json.dumps(item_payload.get("children") or [])
+
+        o_row = conn.execute("SELECT full_name, email FROM users WHERE user_id = ?", (owner_id,)).fetchone()
+        if o_row:
+            owner_label = o_row["full_name"] or o_row["email"].split("@")[0]
+
         for t in targets:
             t_type = t.get("type")
             t_id = t.get("id")
@@ -1055,7 +1084,7 @@ def share_vault_item_db(owner_id, targets, item_payload):
             ''', (
                 share_id, owner_id, t_type, t_id,
                 item_payload.get("type", "file"),
-                item_payload.get("name", "Shared Item"),
+                item_name,
                 item_payload.get("item_path", ""),
                 item_payload.get("file_type", "pdf"),
                 int(item_payload.get("size", 0)),
@@ -1069,13 +1098,31 @@ def share_vault_item_db(owner_id, targets, item_payload):
                 1 if item_payload.get("allow_print", True) else 0,
                 now
             ))
+
+            if t_type == "user" and t_id != owner_id:
+                recipient_uids.add(t_id)
+            elif t_type == "group":
+                m_rows = conn.execute(
+                    "SELECT user_id FROM vault_group_members WHERE group_id = ? AND user_id != ?",
+                    (t_id, owner_id)
+                ).fetchall()
+                for mr in m_rows:
+                    recipient_uids.add(mr["user_id"])
+
         conn.commit()
-        record_sync_event_db("live_share", item_payload.get("name", "Shared Item"), "Shared Circle")
+        record_sync_event_db("live_share", item_name, "Shared Circle")
+
+        for r_uid in recipient_uids:
+            push_notification_db(
+                r_uid,
+                "New Shared Document",
+                f"{owner_label} shared '{item_name}' with you.",
+                "social"
+            )
         return True
     finally:
         if conn:
             conn.close()
-
 
 def _find_folder_children_in_tree(nodes, target_cloud_id="", target_name="", path_segments=None):
     """Recursively searches a mounted asset tree by path segments, cloud_id, or folder name."""

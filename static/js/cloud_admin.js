@@ -524,13 +524,16 @@ function disconnectAllConnectedDesktops() {
   );
 }
 
+let _bgPollConsecutiveFailures = 0;
+
 function startBackgroundSyncAndRestrictionMonitor() {
   if (backgroundSyncInterval) clearInterval(backgroundSyncInterval);
   backgroundSyncInterval = setInterval(async () => {
-    if (document.hidden) return;
+    if (document.hidden || _bgPollConsecutiveFailures >= 3) return;
     try {
       if (sessionLoginType === "qr_restricted" && currentSessionId) {
         const res = await fetch("/verify-private-scan/" + currentSessionId + "?t=" + Date.now());
+        _bgPollConsecutiveFailures = 0;
         if (!res.ok) {
           sessionStorage.removeItem("active_vault_token");
           window.location.replace("/");
@@ -559,6 +562,7 @@ function startBackgroundSyncAndRestrictionMonitor() {
         }
       } else {
         const res = await fetch("/api/poll-events?t=" + Date.now());
+        _bgPollConsecutiveFailures = 0;
         if (res.status === 403) {
           window.location.replace("/");
           return;
@@ -572,14 +576,12 @@ function startBackgroundSyncAndRestrictionMonitor() {
           const badge = document.getElementById("header-connected-count");
           if (badge) badge.innerText = activeSessionsCount;
 
-          // Mobile floating "Kill Desktops" button realtime show/hide
           const mobileDiscFab = document.getElementById("mobile-floating-disconnect-btn");
           if (mobileDiscFab) {
             const isMobile = window.innerWidth <= 768 || /Mobi|Android|iPhone/i.test(navigator.userAgent);
             mobileDiscFab.style.display = isMobile && activeSessionsCount > 0 ? "flex" : "none";
           }
 
-          // Agar Connected Devices modal mobile par khula hua hai to turant refresh karein
           const devicesModal = document.getElementById("connected-devices-modal");
           if (countChanged && devicesModal && devicesModal.style.display === "flex") {
             openConnectedDevicesModal(true);
@@ -602,7 +604,13 @@ function startBackgroundSyncAndRestrictionMonitor() {
           }
         }
       }
-    } catch (e) {}
+    } catch (e) {
+      _bgPollConsecutiveFailures++;
+      if (_bgPollConsecutiveFailures >= 3 && backgroundSyncInterval) {
+        clearInterval(backgroundSyncInterval);
+        backgroundSyncInterval = null;
+      }
+    }
   }, 5000);
 }
 
@@ -659,6 +667,11 @@ async function syncCloudAndReloadExplorer(showFeedbackToast = false) {
       }
     }
   } catch (err) {
+    _bgPollConsecutiveFailures++;
+    if (_bgPollConsecutiveFailures >= 3 && cloudAutoRefreshTimer) {
+      clearInterval(cloudAutoRefreshTimer);
+      cloudAutoRefreshTimer = null;
+    }
     if (showFeedbackToast && typeof showToast === "function") {
       showToast("Could not refresh cloud drives right now.", "error");
     }

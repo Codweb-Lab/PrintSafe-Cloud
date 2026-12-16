@@ -10,6 +10,11 @@
   </div>
 
   <div class="bento-header-actions">
+    <button type="button" class="connected-devices-pill ps-pwa-install-btn" style="display:none;background:var(--accent-soft);color:var(--accent);border-color:var(--accent);" onclick="triggerPwaInstall()" title="Install PrintSafe Cloud App">
+      <i class="ri-install-line"></i>
+      <span class="hide-sm-label">Install App</span>
+    </button>
+
     <div class="restricted-badge" id="restricted-mode-indicator" title="Logged in via QR in Read & Print Mode">
       <i class="ri-shield-keyhole-line"></i> Restricted QR Mode
     </div>
@@ -20,7 +25,7 @@
       <span id="header-connected-count">0</span>
     </button>
 
-    <!-- 🔔 NOTIFICATION CENTER BELL WITH ANCHORED POPOVER DROPDOWN -->
+    <!-- NOTIFICATION CENTER BELL WITH ANCHORED POPOVER DROPDOWN -->
     <div class="notification-popover-wrapper" style="position: relative;">
       <button id="header-notif-bell-btn" class="connected-devices-pill" onclick="toggleNotificationPopover(event)" title="Notifications">
         <i class="ri-notification-3-line" style="color:var(--accent);font-size:15px;"></i>
@@ -32,6 +37,9 @@
           <div style="font-weight: 800; font-size: 13px; display: flex; align-items: center; gap: 6px; color: var(--text-title);">
             <i class="ri-notification-3-fill" style="color: var(--accent);"></i> Notifications
           </div>
+          <button type="button" id="ps-enable-push-btn" onclick="enableMobileWebPush(event)" style="background: var(--accent-soft); border: 1px solid var(--accent); color: var(--accent); border-radius: 6px; padding: 2px 7px; font-size: 10.5px; font-weight: 700; cursor: pointer;">
+            Enable Push
+          </button>
           <button type="button" onclick="markAllNotificationsRead(event)" style="background: none; border: none; color: var(--accent); font-size: 11px; font-weight: 700; cursor: pointer;">
             Mark all read
           </button>
@@ -42,7 +50,7 @@
       </div>
     </div>
 
-    <!-- 🎨 MODERN CUSTOM UI DESIGN SYSTEM DROPDOWN -->
+    <!-- MODERN CUSTOM UI DESIGN SYSTEM DROPDOWN -->
     <div class="modern-dropdown" id="dropdown-ui-style">
       <input type="hidden" id="ui-style-selector" value="cloudly" />
       <button type="button" class="modern-dropdown-trigger" onclick="toggleModernDropdown('dropdown-ui-style', event)" title="Switch UI Architecture">
@@ -75,14 +83,14 @@
       </div>
     </div>
 
-    <!-- 🌗 3-OPTION ICON THEME MODE SWITCHER -->
+    <!-- 3-OPTION ICON THEME MODE SWITCHER -->
     <div class="theme-segmented-control">
       <button class="theme-icon-btn" id="theme-btn-light" onclick="setThemeMode('light')" title="Light Mode"><i class="ri-sun-line"></i></button>
       <button class="theme-icon-btn" id="theme-btn-dark" onclick="setThemeMode('dark')" title="Dark Mode"><i class="ri-moon-clear-line"></i></button>
       <button class="theme-icon-btn" id="theme-btn-system" onclick="setThemeMode('system')" title="System Default"><i class="ri-computer-line"></i></button>
     </div>
 
-    <!-- 👤 MODERN PROFILE DROPDOWN -->
+    <!-- MODERN PROFILE DROPDOWN -->
     <div class="profile-dropdown-wrapper" style="position: relative;">
       <div class="profile-avatar-pill" id="header-user-avatar" onclick="toggleProfileDropdown()">U</div>
       

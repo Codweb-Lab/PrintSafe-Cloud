@@ -5,6 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>PrintSafe Cloud {{ app_version }} | NextGen Vault</title>
     <link rel="icon" type="image/x-icon" href="{{ url_for('static', filename='images/logo3.svg') }}" />
+    <link rel="manifest" href="/manifest.json" />
+    <meta name="theme-color" content="#FF8132" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/icon-192.png') }}" />
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -168,9 +173,9 @@
                     <i class="ri-arrow-down-s-line dropdown-chevron"></i>
                   </button>
                   <button type="button" id="explorer-refresh-btn" class="modern-dropdown-trigger" onclick="manualRefreshVaultExplorer(this)" title="Sync & Refresh Cloud Drives">
-                  <i class="ri-refresh-line" id="explorer-refresh-icon" style="color:var(--accent); font-size:15px;"></i>
-                  <span class="hide-sm-label">Refresh</span>
-                </button>
+                    <i class="ri-refresh-line" id="explorer-refresh-icon" style="color:var(--accent); font-size:15px;"></i>
+                    <span class="hide-sm-label">Refresh</span>
+                  </button>
                   <div class="modern-dropdown-menu">
                     <div class="dropdown-menu-caption">Sort Directory By</div>
                     <div class="modern-dropdown-item active" data-value="name-asc" onclick="selectModernSort('name-asc', 'Name (A-Z)', 'ri-sort-asc', this)">
@@ -237,8 +242,6 @@
               </div>
             </div>
           </div>
-
-          
         </div>
       </main>
 
@@ -267,52 +270,50 @@
     </div>
 
     <!-- Floating Action Cluster -->
-          <input type="file" id="vault-file-uploader" style="display: none;" accept=".pdf,.jpg,.jpeg,.png,.webp,.ipynb" multiple onchange="handleCurrentFolderUpload(event)" />
-          <div class="floating-fab-cluster">
-            <button id="mobile-floating-disconnect-btn" class="fab-action-btn disc" onclick="disconnectAllConnectedDesktops()" title="Logout Connected Desktops">
-              <i class="ri-computer-line"></i>
-              <i class="ri-shut-down-line" style="margin-left:-4px;font-size:14px;"></i>
-              <span class="fab-label">Kill Desktops</span>
-            </button>
+    <input type="file" id="vault-file-uploader" style="display: none;" accept=".pdf,.jpg,.jpeg,.png,.webp,.ipynb" multiple onchange="handleCurrentFolderUpload(event)" />
+    <div class="floating-fab-cluster">
+      <button id="mobile-floating-disconnect-btn" class="fab-action-btn disc" onclick="disconnectAllConnectedDesktops()" title="Logout Connected Desktops">
+        <i class="ri-computer-line"></i>
+        <i class="ri-shut-down-line" style="margin-left:-4px;font-size:14px;"></i>
+        <span class="fab-label">Kill Desktops</span>
+      </button>
 
-            <button id="mobile-floating-qr-btn" class="fab-action-btn qr" onclick="openMobileScannerFromDashboard()" title="Scan Desktop QR">
-              <i class="ri-qr-scan-2-line"></i>
-            </button>
+      <button id="mobile-floating-qr-btn" class="fab-action-btn qr" onclick="openMobileScannerFromDashboard()" title="Scan Desktop QR">
+        <i class="ri-qr-scan-2-line"></i>
+      </button>
 
-            <!-- Upload Action Wrapper with Normal Upload + Scan Document Options -->
-            <div style="position: relative; display: inline-flex;">
-              <div id="floating-upload-menu">
-                <button type="button" class="fab-menu-option" onclick="triggerNormalUploadFromFab()">
-                  <span class="opt-icon"><i class="ri-file-upload-line"></i></span>
-                  <span>
-                    Normal Upload
-                    <span class="opt-sub">PDF, Images, Notebooks</span>
-                  </span>
-                </button>
-                <button type="button" class="fab-menu-option" onclick="triggerDocScannerFromFab()">
-                  <span class="opt-icon"><i class="ri-scan-2-line"></i></span>
-                  <span>
-                    Scan Document
-                    <span class="opt-sub">Camera / Crop to Cloud PDF</span>
-                  </span>
-                </button>
-              </div>
+      <!-- Upload Action Wrapper with Normal Upload + Scan Document Options -->
+      <div style="position: relative; display: inline-flex;">
+        <div id="floating-upload-menu">
+          <button type="button" class="fab-menu-option" onclick="triggerNormalUploadFromFab()">
+            <span class="opt-icon"><i class="ri-file-upload-line"></i></span>
+            <span>
+              Normal Upload
+              <span class="opt-sub">PDF, Images, Notebooks</span>
+            </span>
+          </button>
+          <button type="button" class="fab-menu-option" onclick="triggerDocScannerFromFab()">
+            <span class="opt-icon"><i class="ri-scan-2-line"></i></span>
+            <span>
+              Scan Document
+              <span class="opt-sub">Camera / Crop to Cloud PDF</span>
+            </span>
+          </button>
+        </div>
 
-              <button id="floating-upload-fab" class="fab-action-btn upload" style="display: none;" onclick="toggleFloatingUploadMenu(event)" title="Upload or Scan to Current Folder">
-                <i class="ri-upload-cloud-2-fill" style="font-size:19px;"></i>
-                <span class="fab-label" id="floating-upload-label">Upload Here</span>
-                <i class="ri-arrow-up-s-line" style="font-size:15px; opacity:0.85;"></i>
-              </button>
-            </div>
-          </div>
+        <button id="floating-upload-fab" class="fab-action-btn upload" style="display: none;" onclick="toggleFloatingUploadMenu(event)" title="Upload or Scan to Current Folder">
+          <i class="ri-upload-cloud-2-fill" style="font-size:19px;"></i>
+          <span class="fab-label" id="floating-upload-label">Upload Here</span>
+          <i class="ri-arrow-up-s-line" style="font-size:15px; opacity:0.85;"></i>
+        </button>
+      </div>
+    </div>
 
     <!-- 4. Modular Overlays & Modals -->
     {% include 'partials/modals.html' %}
 
     <!-- 5. Global Footer -->
     {% include 'partials/footer.html' %}
-
-    
 
     <script src="https://unpkg.com/html5-qrcode"></script>
     <script src="{{ url_for('static', filename='js/pdf.min.js') }}"></script>
@@ -328,5 +329,6 @@
 
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="{{ url_for('static', filename='js/doc_scanner.js') }}?v=1.7"></script>
+    <script src="{{ url_for('static', filename='js/pwa_share.js') }}?v=1.0"></script>
   </body>
 </html>

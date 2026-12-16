@@ -1,12 +1,25 @@
 import os
 import gc
+import uuid
+import json
+import shutil
+import socket
 import requests
-from flask import Flask, session
+import urllib3.util.connection as urllib3_cn
+from flask import Flask, session, send_from_directory, redirect, url_for, request, jsonify
+from werkzeug.utils import secure_filename
 from dotenv import load_dotenv
 from db_setup import init_db, get_user_social_circle_db, get_shared_items_for_user_db
-import socket
-import urllib3.util.connection as urllib3_cn
 
+from push_service import (
+    init_push_db,
+    get_or_create_vapid_keys,
+    save_user_push_subscription,
+    remove_user_push_subscription,
+    send_push_to_user,
+)
+
+init_push_db()
 
 def _allowed_gai_family():
     return socket.AF_INET
@@ -25,6 +38,9 @@ app.secret_key = os.getenv('FLASK_SECRET_KEY', 'secure_vault_super_secret_key')
 app.config['SESSION_COOKIE_SECURE'] = False
 app.config['SESSION_COOKIE_HTTPONLY'] = True
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
+
+PENDING_SHARE_DIR = os.path.join(app.root_path, "pending_shared_inbox")
+os.makedirs(PENDING_SHARE_DIR, exist_ok=True)
 
 # Ensure forked LSAPI child workers never inherit stale locks or GC state
 if hasattr(os, 'register_at_fork'):
@@ -63,6 +79,140 @@ def inject_app_meta():
         "initial_social_data": social_bootstrap
     }
 
+
+# ========================================================================
+# 📲 PWA MANIFEST, ROOT SERVICE WORKER & MOBILE SHARE-TARGET ROUTES
+# ========================================================================
+@app.route('/manifest.json')
+def serve_pwa_manifest():
+    static_dir = os.path.join(app.root_path, 'static')
+    return send_from_directory(static_dir, 'manifest.json', mimetype='application/manifest+json')
+
+
+@app.route('/sw.js')
+def serve_pwa_sw():
+    static_dir = os.path.join(app.root_path, 'static')
+    resp = send_from_directory(static_dir, 'sw.js', mimetype='application/javascript')
+    resp.headers['Service-Worker-Allowed'] = '/'
+    resp.headers['Cache-Control'] = 'no-cache'
+    return resp
+
+
+@app.route('/share-target', methods=['GET', 'POST'])
+def handle_pwa_share_target():
+    if request.method == 'POST':
+        files = request.files.getlist('shared_files')
+        batch_id = uuid.uuid4().hex
+        batch_dir = os.path.join(PENDING_SHARE_DIR, batch_id)
+        os.makedirs(batch_dir, exist_ok=True)
+
+        saved_meta = []
+        for f in files:
+            if f and f.filename:
+                safe_name = secure_filename(f.filename) or f"shared_{uuid.uuid4().hex[:6]}.pdf"
+                save_path = os.path.join(batch_dir, safe_name)
+                f.save(save_path)
+                saved_meta.append({
+                    "name": safe_name,
+                    "type": f.mimetype or "application/octet-stream",
+                    "size": os.path.getsize(save_path)
+                })
+
+        if saved_meta:
+            with open(os.path.join(batch_dir, "meta.json"), "w", encoding="utf-8") as mf:
+                json.dump(saved_meta, mf)
+            session["pending_share_batch_id"] = batch_id
+        else:
+            shutil.rmtree(batch_dir, ignore_errors=True)
+
+    if not session.get('is_authenticated'):
+        return redirect(url_for('auth.login_page'))
+    return redirect('/?shared_incoming=1')
+
+
+@app.route('/api/share-target/pending', methods=['GET'])
+def get_pending_server_shared_files():
+    if not session.get('is_authenticated'):
+        return jsonify({"files": []}), 403
+
+    batch_id = session.get("pending_share_batch_id")
+    if not batch_id:
+        return jsonify({"files": []})
+
+    batch_dir = os.path.join(PENDING_SHARE_DIR, secure_filename(batch_id))
+    meta_file = os.path.join(batch_dir, "meta.json")
+    if not os.path.exists(meta_file):
+        return jsonify({"files": []})
+
+    try:
+        with open(meta_file, "r", encoding="utf-8") as mf:
+            meta_list = json.load(mf)
+        return jsonify({"batch_id": batch_id, "files": meta_list})
+    except Exception:
+        return jsonify({"files": []})
+
+
+@app.route('/api/share-target/file/<batch_id>/<filename>', methods=['GET'])
+def download_pending_server_shared_file(batch_id, filename):
+    if not session.get('is_authenticated'):
+        return jsonify({"error": "Unauthorized"}), 403
+    batch_dir = os.path.join(PENDING_SHARE_DIR, secure_filename(batch_id))
+    return send_from_directory(batch_dir, secure_filename(filename))
+
+
+@app.route('/api/share-target/clear', methods=['POST'])
+def clear_pending_server_shared_files():
+    batch_id = session.pop("pending_share_batch_id", None)
+    if batch_id:
+        batch_dir = os.path.join(PENDING_SHARE_DIR, secure_filename(batch_id))
+        shutil.rmtree(batch_dir, ignore_errors=True)
+    return jsonify({"success": True})
+
+# ========================================================================
+# 🔔 WEB PUSH NOTIFICATIONS (ANDROID & iOS REAL-TIME ALERTS)
+# ========================================================================
+@app.route('/api/push/vapid-public-key', methods=['GET'])
+def get_vapid_public_key():
+    if not session.get('is_authenticated'):
+        return jsonify({"error": "Unauthorized"}), 403
+    keys = get_or_create_vapid_keys()
+    return jsonify({"public_key": keys["public_key"]})
+
+
+@app.route('/api/push/subscribe', methods=['POST'])
+def subscribe_web_push():
+    if not session.get('is_authenticated'):
+        return jsonify({"error": "Unauthorized"}), 403
+    uid = session.get("user_id") or session.get("session_id")
+    data = request.get_json(silent=True) or {}
+    sub = data.get("subscription")
+    if not sub:
+        return jsonify({"error": "Missing subscription"}), 400
+    ok = save_user_push_subscription(uid, sub, request.headers.get("User-Agent", ""))
+    return jsonify({"success": ok})
+
+
+@app.route('/api/push/unsubscribe', methods=['POST'])
+def unsubscribe_web_push():
+    data = request.get_json(silent=True) or {}
+    endpoint = data.get("endpoint", "")
+    if endpoint:
+        remove_user_push_subscription(endpoint)
+    return jsonify({"success": True})
+
+
+@app.route('/api/push/test', methods=['POST'])
+def trigger_test_web_push():
+    if not session.get('is_authenticated'):
+        return jsonify({"error": "Unauthorized"}), 403
+    uid = session.get("user_id") or session.get("session_id")
+    res = send_push_to_user(
+        uid,
+        title="PrintSafe Cloud",
+        body="Real-time mobile push notifications are active!",
+        url="/",
+    )
+    return jsonify({"success": res["sent"] > 0, "user_id": uid, **res})
 
 # Register ALL Modular Blueprints (including Admin Blueprint)
 from routes.auth_routes import auth_bp

@@ -135,6 +135,9 @@
   </div>
 
   <div style="border-top: 1px solid var(--border); padding-top: 14px; display: flex; flex-direction: column; gap: 6px;">
+    <button type="button" class="rail-btn ps-pwa-install-btn" style="display:none;color:var(--accent);background:var(--accent-soft);" onclick="triggerPwaInstall(); toggleMobileSidebar(false);">
+      <span class="rail-btn-left"><i class="ri-install-line"></i> Install App</span>
+    </button>
     <button class="rail-btn" style="color: #ef4444;" onclick="confirmLogoutModal()">
       <span class="rail-btn-left"><i class="ri-logout-box-r-line"></i> Logout Vault</span>
     </button>

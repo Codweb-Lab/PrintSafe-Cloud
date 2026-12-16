@@ -34,6 +34,10 @@ urllib3==2.7.0
 # Hosting Storage (SSH / SFTP)
 paramiko>=3.4.0
 
+# PWA Web Push Notifications
+pywebpush>=2.0.0
+py-vapid>=1.9.1
+
 # Production Servers (Linux & Windows)
 gunicorn>=23.0.0
 waitress>=3.0.0
