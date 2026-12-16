@@ -5,6 +5,7 @@ import sqlite3
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from pywebpush import webpush, WebPushException
+from py_vapid import Vapid
 from db_setup import get_system_config_db
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -13,11 +14,7 @@ VAPID_FILE = os.path.join(BASE_DIR, ".vapid_keys.json")
 
 
 def _get_vapid_claims():
-    """Fetches the configured no-reply/SMTP email directly from the SQLite system_config table."""
-    email = (
-        get_system_config_db("smtp_user")
-        or "admin@printsafe.cloud"
-    ).strip()
+    email = (get_system_config_db("smtp_user") or "no-reply@printsafe.cloud").strip()
     return {"sub": f"mailto:{email}"}
 
 
@@ -29,7 +26,8 @@ def get_or_create_vapid_keys():
                 pub = data.get("public_key", "")
                 priv = data.get("private_key", "")
                 if pub and "BEGIN PRIVATE KEY" in priv:
-                    serialization.load_pem_private_key(priv.encode("utf-8"), password=None)
+                    # Validate both cryptography and py_vapid can parse this PEM
+                    Vapid.from_pem(priv.encode("utf-8"))
                     return data
         except Exception:
             pass
@@ -45,6 +43,9 @@ def get_or_create_vapid_keys():
         format=serialization.PrivateFormat.PKCS8,
         encryption_algorithm=serialization.NoEncryption(),
     ).decode("utf-8")
+
+    # Verify py_vapid accepts it before saving
+    Vapid.from_pem(priv_pem.encode("utf-8"))
 
     keys = {"public_key": pub_b64, "private_key": priv_pem}
     with open(VAPID_FILE, "w", encoding="utf-8") as f:
@@ -109,6 +110,7 @@ def send_push_to_user(user_id: str, title: str, body: str, url: str = "/", tag: 
     init_push_db()
     keys = get_or_create_vapid_keys()
     claims = _get_vapid_claims()
+    vapid_obj = Vapid.from_pem(keys["private_key"].encode("utf-8"))
 
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
@@ -119,7 +121,6 @@ def send_push_to_user(user_id: str, title: str, body: str, url: str = "/", tag: 
     conn.close()
 
     if not rows:
-        print(f"[WEB PUSH] No subscriptions found in DB for user_id={user_id}")
         return {"sent": 0, "total": 0, "errors": ["No device subscribed for this user_id"]}
 
     payload = json.dumps({
@@ -142,28 +143,23 @@ def send_push_to_user(user_id: str, title: str, body: str, url: str = "/", tag: 
             webpush(
                 subscription_info=sub_obj,
                 data=payload,
-                vapid_private_key=keys["private_key"],
+                vapid_private_key=vapid_obj,
                 vapid_claims=claims,
             )
             sent_count += 1
-            print(f"[WEB PUSH] Delivered to {row['endpoint'][:45]}...")
         except WebPushException as ex:
             status_code = ex.response.status_code if ex.response is not None else "N/A"
             resp_text = ex.response.text if ex.response is not None else str(ex)
-            err_msg = f"HTTP {status_code}: {resp_text}"
-            print(f"[WEB PUSH HTTP ERROR] {err_msg}")
-            errors.append(err_msg)
+            errors.append(f"HTTP {status_code}: {resp_text}")
             if status_code in (404, 410):
                 remove_user_push_subscription(row["endpoint"])
         except Exception as e:
-            print(f"[WEB PUSH GENERAL ERROR] {e}")
             errors.append(str(e))
 
     return {"sent": sent_count, "total": len(rows), "errors": errors}
 
 
 def send_push_to_all_users(title: str, body: str, url: str = "/", tag: str = "printsafe-broadcast"):
-    """Sends a Web Push notification to all subscribed users (used when target_user_id == 'all')."""
     init_push_db()
     conn = sqlite3.connect(DB_PATH)
     rows = conn.execute("SELECT DISTINCT user_id FROM push_subscriptions").fetchall()
