@@ -23,7 +23,7 @@ from db_setup import (
     get_qr_session_db, get_cloud_account_db, get_first_enabled_cloud_account_db,
     get_all_cloud_accounts_db, get_all_imported_assets_db,
     get_print_queue_db, add_to_print_queue_db, remove_from_print_queue_db,
-    record_sync_event_db
+    record_sync_event_db, get_user_social_circle_db, get_shared_items_for_user_db
 )
 
 vault_bp = Blueprint('vault', __name__)
@@ -895,7 +895,7 @@ def create_vault_subfolder():
 # ========================================================================
 @vault_bp.route('/fetch-vault-list', methods=['POST'])
 def fetch_vault_list():
-    """Builds the unified directory tree strictly scoped to the logged-in user's owner_id."""
+    """Builds the unified directory tree + social circle payload strictly scoped to owner_id."""
     from routes.cloud_routes import get_valid_account_token
     data = request.get_json(silent=True) or {}
     session_id = data.get('session_id') or session.get('session_id')
@@ -1085,7 +1085,17 @@ def fetch_vault_list():
         if conn:
             conn.close()
 
-    return jsonify({"tree": vault_tree})
+    # Include unified social_circle payload so vault & social state sync together without extra latency
+    social_payload = None
+    try:
+        if owner_id and owner_id not in ("user", "shared"):
+            circle = get_user_social_circle_db(owner_id)
+            shared = get_shared_items_for_user_db(owner_id)
+            social_payload = {**circle, "shared_items": shared}
+    except Exception:
+        social_payload = None
+
+    return jsonify({"tree": vault_tree, "social_circle": social_payload})
 
 
 @vault_bp.route('/fetch-file-data', methods=['POST'])

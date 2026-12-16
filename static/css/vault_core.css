@@ -1406,11 +1406,7 @@ body, html {
 
 .ps-social-submit-full {
   width: 100%;
-  padding: 11px 14px;
-  border-radius: var(--radius-btn);
-  font-weight: 700;
-  cursor: pointer;
-  justify-content: center;
+  padding: 11px 16px;
 }
 
 .ps-social-modal-footer {
@@ -1420,9 +1416,61 @@ body, html {
   gap: 8px;
 }
 
+.ps-social-submit-full,
 .ps-social-btn-send {
-  padding: 9px 16px;
-  border-radius: var(--radius-btn);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 15px;
+  border-radius: var(--radius-btn, 10px);
+  border: none !important;
+  outline: none;
+  background: var(--accent-gradient, var(--accent)) !important;
+  color: #ffffff !important;
+  font-size: 13px;
   font-weight: 700;
   cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+  transition: transform 0.14s ease, filter 0.14s ease, opacity 0.14s ease;
+}
+
+.ps-social-submit-full:hover,
+.ps-social-btn-send:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+.ps-social-submit-full:active,
+.ps-social-btn-send:active {
+  transform: translateY(0);
+}
+
+.ps-social-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.ps-social-modal-footer .btn-acc-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 15px;
+  border-radius: var(--radius-btn, 10px);
+  border: 1px solid var(--border) !important;
+  background: var(--bg-app) !important;
+  color: var(--text-title) !important;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: 0.15s ease;
+}
+
+.ps-social-modal-footer .btn-acc-action:hover {
+  border-color: var(--accent) !important;
+  color: var(--accent) !important;
 }

@@ -149,7 +149,7 @@ def init_db():
             )
         ''')
 
-        # 7. Upgraded Multi-User Accounts Table (With Profile Bio/Phone & Security Columns)
+        # 7. Upgraded Multi-User Accounts Table
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS users (
                 user_id TEXT PRIMARY KEY,
@@ -213,7 +213,7 @@ def init_db():
             )
         ''')
 
-        # 10. Admin Feature Flags Table (Controls User Visibility & Rollout Notifications)
+        # 10. Admin Feature Flags Table
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS feature_flags (
                 feature_key TEXT PRIMARY KEY,
@@ -251,7 +251,7 @@ def init_db():
                 created_at REAL
             )
         ''')
-        
+
         # 12. User Friend Connections (Add People)
         cursor.execute('''
             CREATE TABLE IF NOT EXISTS user_connections (
@@ -303,10 +303,15 @@ def init_db():
                 account_name TEXT DEFAULT 'Shared Vault',
                 storage_id TEXT DEFAULT '',
                 remote_path TEXT DEFAULT '',
+                cached_children TEXT DEFAULT '[]',
                 allow_print INTEGER DEFAULT 1,
                 created_at REAL
             )
         ''')
+        cursor.execute("PRAGMA table_info(shared_vault_items)")
+        sv_cols = [c[1] for c in cursor.fetchall()]
+        if "cached_children" not in sv_cols:
+            cursor.execute("ALTER TABLE shared_vault_items ADD COLUMN cached_children TEXT DEFAULT '[]'")
 
         conn.commit()
     except sqlite3.Error as e:
@@ -421,7 +426,6 @@ def toggle_feature_flag_db(feature_key, is_enabled):
         )
         conn.commit()
 
-        # Notify all users immediately when Admin enables a feature
         if val == 1:
             push_notification_db(
                 "all",
@@ -789,16 +793,17 @@ def get_print_queue_db(owner_id=None):
         if conn:
             conn.close()
 
+
 def add_to_print_queue_db(data):
     conn = None
     try:
         conn = get_db_connection()
         conn.execute('''
             INSERT OR REPLACE INTO print_queue 
-            (item_path, name, file_type, size, cloud_id, account_id, account_name, provider, added_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (item_path, owner_id, name, file_type, size, cloud_id, account_id, account_name, provider, added_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ''', (
-            data.get('item_path'), data.get('name'), data.get('file_type', 'pdf'),
+            data.get('item_path'), data.get('owner_id', 'admin'), data.get('name'), data.get('file_type', 'pdf'),
             int(data.get('size', 0)), data.get('cloud_id', ''),
             data.get('account_id', ''), data.get('account_name', 'Local Vault'),
             data.get('provider', 'local'), time.time()
@@ -866,6 +871,7 @@ def get_latest_sync_state_db():
     finally:
         if conn:
             conn.close()
+
 
 # ========================================================================
 # 👥 GROUPS, FRIENDS & LIVE PEER-TO-PEER VAULT SHARING DB HELPERS
@@ -952,7 +958,6 @@ def get_user_social_circle_db(user_id):
     conn = None
     try:
         conn = get_db_connection()
-        # 1. Accepted Friends
         f_rows = conn.execute('''
             SELECT c.conn_id, u.user_id, u.full_name, u.email
             FROM user_connections c
@@ -966,7 +971,6 @@ def get_user_social_circle_db(user_id):
             "email": r["email"]
         } for r in f_rows]
 
-        # 2. Pending Incoming Requests
         p_rows = conn.execute('''
             SELECT c.conn_id, u.user_id, u.full_name, u.email
             FROM user_connections c
@@ -980,7 +984,6 @@ def get_user_social_circle_db(user_id):
             "email": r["email"]
         } for r in p_rows]
 
-        # 3. User Groups + Members
         g_rows = conn.execute('''
             SELECT g.group_id, g.name, g.description, g.created_by, m.role
             FROM vault_groups g
@@ -1038,6 +1041,7 @@ def share_vault_item_db(owner_id, targets, item_payload):
     try:
         conn = get_db_connection()
         now = time.time()
+        cached_children_json = json.dumps(item_payload.get("children") or [])
         for t in targets:
             t_type = t.get("type")
             t_id = t.get("id")
@@ -1046,8 +1050,8 @@ def share_vault_item_db(owner_id, targets, item_payload):
             share_id = f"shr_{uuid.uuid4().hex[:10]}"
             conn.execute('''
                 INSERT INTO shared_vault_items
-                (share_id, owner_id, target_type, target_id, item_type, item_name, item_path, file_type, size, provider, cloud_id, account_id, account_name, storage_id, remote_path, allow_print, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (share_id, owner_id, target_type, target_id, item_type, item_name, item_path, file_type, size, provider, cloud_id, account_id, account_name, storage_id, remote_path, cached_children, allow_print, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ''', (
                 share_id, owner_id, t_type, t_id,
                 item_payload.get("type", "file"),
@@ -1061,6 +1065,7 @@ def share_vault_item_db(owner_id, targets, item_payload):
                 item_payload.get("account_name", "Shared Vault"),
                 item_payload.get("storage_id", ""),
                 item_payload.get("remote_path", ""),
+                cached_children_json,
                 1 if item_payload.get("allow_print", True) else 0,
                 now
             ))
@@ -1071,6 +1076,39 @@ def share_vault_item_db(owner_id, targets, item_payload):
         if conn:
             conn.close()
 
+
+def _find_folder_children_in_tree(nodes, target_cloud_id="", target_name="", path_segments=None):
+    """Recursively searches a mounted asset tree by path segments, cloud_id, or folder name."""
+    if not isinstance(nodes, list):
+        return None
+
+    if path_segments and len(path_segments) > 1:
+        walker = nodes
+        matched_node = None
+        for seg in path_segments:
+            found = next(
+                (n for n in walker if isinstance(n, dict) and n.get("type") == "folder" and str(n.get("name") or "") == seg),
+                None
+            )
+            if not found:
+                matched_node = None
+                break
+            matched_node = found
+            walker = found.get("children") or []
+        if matched_node is not None:
+            return matched_node.get("children") or []
+
+    for node in nodes:
+        if not isinstance(node, dict) or node.get("type") != "folder":
+            continue
+        if target_cloud_id and str(node.get("cloud_id") or "") == str(target_cloud_id):
+            return node.get("children") or []
+        if target_name and str(node.get("name") or "") == str(target_name):
+            return node.get("children") or []
+        nested = _find_folder_children_in_tree(node.get("children") or [], target_cloud_id, target_name)
+        if nested is not None:
+            return nested
+    return None
 
 def get_shared_items_for_user_db(user_id):
     conn = None
@@ -1097,6 +1135,46 @@ def get_shared_items_for_user_db(user_id):
         '''
         params = [user_id, user_id] + group_ids
         rows = conn.execute(query, params).fetchall()
+
+        owner_ids = list({r["owner_id"] for r in rows if r["owner_id"]})
+        assets_by_owner = {}
+        acc_status_map = {}
+        now_ts = time.time()
+
+        for oid in owner_ids:
+            a_rows = conn.execute(
+                "SELECT cloud_id, name, children_data FROM imported_assets WHERE owner_id = ? AND type = 'folder'",
+                (oid,)
+            ).fetchall()
+            parsed_assets = []
+            for ar in a_rows:
+                try:
+                    c_tree = json.loads(ar["children_data"]) if ar["children_data"] else []
+                except Exception:
+                    c_tree = []
+                parsed_assets.append({
+                    "cloud_id": ar["cloud_id"] or "",
+                    "name": ar["name"] or "",
+                    "children": c_tree
+                })
+            assets_by_owner[oid] = parsed_assets
+
+        # Check all cloud accounts referenced by shared items or owned by share owners
+        acc_ids_needed = list({str(r["account_id"] or "").strip() for r in rows if r["account_id"]})
+        if acc_ids_needed:
+            a_placeholders = ",".join(["?"] * len(acc_ids_needed))
+            acc_rows = conn.execute(
+                f"SELECT account_id, is_enabled, token_status, expires_at, refresh_token FROM cloud_accounts WHERE account_id IN ({a_placeholders})",
+                acc_ids_needed
+            ).fetchall()
+            for ar in acc_rows:
+                is_disabled = not bool(ar["is_enabled"])
+                status_expired = str(ar["token_status"] or "").lower() in ("expired", "revoked", "error")
+                exp_ts = float(ar["expires_at"] or 0)
+                no_refresh = not bool(ar["refresh_token"])
+                # Expired if explicitly marked expired OR access token past expiry with no refresh token
+                acc_status_map[ar["account_id"]] = is_disabled or status_expired or (exp_ts > 0 and exp_ts < now_ts and no_refresh)
+
         results = []
         for r in rows:
             item = dict(r)
@@ -1109,12 +1187,69 @@ def get_shared_items_for_user_db(user_id):
                     or (item.get("target_user_email") or "").split("@")[0]
                     or "Friend"
                 )
+
+            acc_id = str(item.get("account_id") or "").strip()
+            prov = str(item.get("provider") or "").lower()
+            is_drive_expired = False
+            if prov in ("google", "onedrive"):
+                # If account_id exists, check its status; if account was deleted from cloud_accounts, it's also expired/disconnected
+                if acc_id:
+                    is_drive_expired = acc_status_map.get(acc_id, True)
+                else:
+                    is_drive_expired = True
+
+            item["owner_drive_expired"] = bool(is_drive_expired)
+
+            # Auto-create a single persistent Bell Notification for Beneficiary when Owner's drive expires
+            if is_drive_expired and not item["is_owner"]:
+                notif_title = f"Shared Folder Paused: {item.get('item_name') or 'Folder'}"
+                existing_n = conn.execute(
+                    "SELECT 1 FROM notifications WHERE target_user_id = ? AND title = ? AND is_read = 0 LIMIT 1",
+                    (user_id, notif_title)
+                ).fetchone()
+                if not existing_n:
+                    o_name = item.get("owner_name") or "The owner"
+                    p_lbl = prov.upper()
+                    conn.execute(
+                        "INSERT INTO notifications (target_user_id, title, message, category, is_read, created_at) VALUES (?, ?, ?, 'social', 0, ?)",
+                        (
+                            user_id,
+                            notif_title,
+                            f"{o_name}'s {p_lbl} session expired. Open Shared Files to notify {o_name} to reconnect.",
+                            now_ts
+                        )
+                    )
+                    conn.commit()
+
+            if item.get("item_type") == "folder":
+                resolved_children = []
+                cid = str(item.get("cloud_id") or "").strip()
+                iname = str(item.get("item_name") or "").strip()
+                ipath = str(item.get("item_path") or "").strip()
+                segments = [s.strip() for s in ipath.split("/") if s.strip()]
+
+                for asset in assets_by_owner.get(item.get("owner_id"), []):
+                    if (cid and asset["cloud_id"] == cid) or (iname and asset["name"] == iname):
+                        resolved_children = asset["children"]
+                        break
+                    nested = _find_folder_children_in_tree(asset["children"], cid, iname, segments)
+                    if nested is not None:
+                        resolved_children = nested
+                        break
+
+                if not resolved_children and item.get("cached_children"):
+                    try:
+                        resolved_children = json.loads(item["cached_children"])
+                    except Exception:
+                        resolved_children = []
+
+                item["children"] = resolved_children
+
             results.append(item)
         return results
     finally:
         if conn:
             conn.close()
-
 
 def revoke_shared_item_db(share_id, user_id=None):
     conn = None

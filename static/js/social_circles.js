@@ -8,7 +8,8 @@ window.socialCircleState = {
   shared_items: []
 };
 window.pendingLiveShareItem = null;
-window.activeSocialFilter = null; // { type: 'user'|'group'|'all', id: '...', label: '...', direction: 'all'|'incoming'|'outgoing' }
+window.activeSocialFilter = null; // { type: 'user'|'group'|'all'|'shared_folder_view', id: '...', label: '...', direction: 'all'|'incoming'|'outgoing' }
+window.activeSharedFolderSession = null; // { shareItem, breadcrumbs: [{ label, cloud_id, remote_path }] }
 
 const _origToggleSidebarDrawer = window.toggleSidebarProviderDrawer;
 window.toggleSidebarProviderDrawer = function (provider) {
@@ -51,6 +52,64 @@ function escapeJsArg(str) {
   return String(str || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'");
 }
 
+function _syncExpiredSharesToNotificationBell() {
+  const expiredIncoming = (window.socialCircleState.shared_items || []).filter(
+    (s) => !s.is_owner && s.owner_drive_expired
+  );
+  if (expiredIncoming.length === 0) return;
+
+  const badge = document.getElementById("notif-unread-badge") || document.querySelector(".notif-badge");
+  if (badge) {
+    const cur = parseInt(badge.innerText || "0", 10) || 0;
+    badge.style.display = "inline-flex";
+    if (cur < expiredIncoming.length) badge.innerText = expiredIncoming.length;
+  }
+
+  const list = document.getElementById("notif-dropdown-list") || document.getElementById("notifications-list");
+  if (list && !list.querySelector("[data-expired-share-alert]")) {
+    const alertsHtml = expiredIncoming
+      .map(
+        (s) => `
+      <div data-expired-share-alert="${escapeHtmlSafe(s.share_id)}" class="notif-item unread" style="padding:10px 12px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:6px;">
+        <div style="font-size:12.5px;font-weight:700;color:#f59e0b;display:flex;align-items:center;gap:6px;">
+          <i class="ri-cloud-off-line"></i> Shared Folder Unavailable
+        </div>
+        <div style="font-size:11.5px;color:var(--text-sub);line-height:1.4;">
+          <b>${escapeHtmlSafe(s.owner_name || "Owner")}</b>'s ${(s.provider || "Cloud").toUpperCase()} session expired for <b>${escapeHtmlSafe(s.item_name)}</b>.
+        </div>
+        <div>
+          <button type="button" class="btn-acc-action primary" style="font-size:11px;padding:4px 10px;" onclick="event.stopPropagation(); notifyOwnerDriveExpired('${escapeJsArg(s.share_id)}', this)">
+            <i class="ri-notification-3-line"></i> Notify ${escapeHtmlSafe(s.owner_name || "Owner")}
+          </button>
+        </div>
+      </div>`
+      )
+      .join("");
+    list.insertAdjacentHTML("afterbegin", alertsHtml);
+  }
+}
+
+function hydrateInitialSocialState() {
+  const initData = window.__INITIAL_SOCIAL_STATE__;
+  if (!initData || typeof initData !== "object") return false;
+
+  window.socialCircleState = {
+    friends: initData.friends || [],
+    pending_requests: initData.pending_requests || [],
+    groups: initData.groups || [],
+    shared_items: initData.shared_items || []
+  };
+
+  _syncExpiredSharesToNotificationBell();
+  renderSidebarSocialDrawers();
+  renderDashboardSocialCards();
+  if (window.activeSocialFilter) {
+    renderSharedCircleItemsInExplorer();
+  }
+  return true;
+}
+window.hydrateInitialSocialState = hydrateInitialSocialState;
+
 async function loadSocialCircleData() {
   try {
     const res = await fetch("/api/social/circle?t=" + Date.now());
@@ -65,6 +124,13 @@ async function loadSocialCircleData() {
       shared_items: data.shared_items || []
     };
 
+    if (typeof loadNotifications === "function") {
+      loadNotifications();
+    } else if (typeof fetchUserNotifications === "function") {
+      fetchUserNotifications();
+    }
+
+    _syncExpiredSharesToNotificationBell();
     renderSidebarSocialDrawers();
     renderDashboardSocialCards();
 
@@ -187,13 +253,15 @@ function renderDashboardSocialCards() {
             const col = isDir ? "#a855f7" : s.file_type === "pdf" ? "#FF8132" : "#7CA1FF";
             const metaLine = s.is_owner
               ? `To ${escapeHtmlSafe(s.target_display_name)}${s.target_type === "group" ? " (Group)" : ""}`
+              : s.owner_drive_expired
+              ? `⚠️ Session Expired • Notify ${escapeHtmlSafe(s.owner_name || "Owner")}`
               : `From ${escapeHtmlSafe(s.owner_name || s.owner_email || "Peer")}`;
             return `
-            <div class="ps-recent-card" onclick="openSharedItemDirect('${escapeJsArg(s.share_id)}')">
+            <div class="ps-recent-card" style="${!s.is_owner && s.owner_drive_expired ? "opacity:0.75;" : ""}" onclick="openSharedItemDirect('${escapeJsArg(s.share_id)}')">
               <div class="ps-recent-icon-box" style="color:${col};"><i class="${icon}"></i></div>
               <div class="ps-recent-meta">
                 <div class="ps-recent-title" style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtmlSafe(s.item_name)}</div>
-                <div class="ps-recent-sub">
+                <div class="ps-recent-sub" style="${!s.is_owner && s.owner_drive_expired ? "color:#ef4444;font-weight:700;" : ""}">
                   <span>${metaLine}</span>
                 </div>
               </div>
@@ -328,13 +396,11 @@ function openSharedRecipientsByMeta(itemName, relPath, cloudId, remotePath, full
 window.openSharedRecipientsByMeta = openSharedRecipientsByMeta;
 
 async function revokeShareAndRefreshInspector(shareId, itemName, relPath, cloudId, remotePath, itemType = "file") {
-  // Instant remove from local list & immediately re-render inspector modal
   window.socialCircleState.shared_items = (window.socialCircleState.shared_items || []).filter(
     (s) => String(s.share_id) !== String(shareId)
   );
   openSharedRecipientsByMeta(itemName, relPath, cloudId, remotePath, null, itemType);
 
-  // Run full sync & UI refresh
   await revokeSharedItem(shareId);
   openSharedRecipientsByMeta(itemName, relPath, cloudId, remotePath, null, itemType);
 }
@@ -564,7 +630,7 @@ function renderMyCircleList() {
 }
 
 // ========================================================================
-// LIVE SHARE MODAL & GOOGLE-DRIVE STYLE SHARED EXPLORER VIEW
+// LIVE SHARE MODAL & THEME-AWARE SHARED EXPLORER VIEW
 // ========================================================================
 function openLiveShareModal(item, relativePath) {
   if (!item) return;
@@ -653,7 +719,6 @@ async function revokeSharedItem(shareId, e) {
   if (e) e.stopPropagation();
   if (!shareId) return;
 
-  // 1. Instant Optimistic UI Removal (0ms latency)
   const prevItems = [...(window.socialCircleState.shared_items || [])];
   window.socialCircleState.shared_items = prevItems.filter(
     (s) => String(s.share_id) !== String(shareId)
@@ -672,7 +737,6 @@ async function revokeSharedItem(shareId, e) {
 
   if (typeof showToast === "function") showToast("Stopped sharing item.", "info");
 
-  // 2. Sync deletion with backend SQLite DB
   try {
     const res = await fetch("/api/social/share/revoke", {
       method: "POST",
@@ -681,7 +745,6 @@ async function revokeSharedItem(shareId, e) {
     });
     const data = await res.json();
     if (!res.ok || !data.success) {
-      // Rollback only if backend explicitly rejected
       window.socialCircleState.shared_items = prevItems;
       await loadSocialCircleData();
       if (typeof showToast === "function") showToast("Could not unshare item.", "error");
@@ -696,6 +759,7 @@ async function revokeSharedItem(shareId, e) {
 window.revokeSharedItem = revokeSharedItem;
 
 function openSharedCircleExplorer(type = "all", id = "", label = "Shared Files", direction = "all") {
+  window.activeSharedFolderSession = null;
   window.activeSocialFilter = { type, id, label, direction };
   window.activeWorkspaceTab = "explorer";
 
@@ -723,11 +787,98 @@ function setSharedDirectionFilter(direction) {
 }
 window.setSharedDirectionFilter = setSharedDirectionFilter;
 
+function _buildSharedExplorerCardHtml(itemObj, thumbId, badgeHtml = "", actionBtnHtml = "", subText = "") {
+  const isDir = itemObj.type === "folder";
+  const isExpired = Boolean(itemObj.owner_drive_expired);
+  const cloudlyMode = typeof isCloudlyBentoActive === "function" ? isCloudlyBentoActive() : false;
+  const iconClass = isDir
+    ? "ri-folder-3-fill"
+    : itemObj.file_type === "pdf"
+    ? "ri-file-pdf-2-fill"
+    : "ri-image-2-fill";
+  const iconColor = isDir
+    ? cloudlyMode
+      ? "#FF8132"
+      : "#f59e0b"
+    : itemObj.file_type === "pdf"
+    ? "#ef4444"
+    : "#3b82f6";
+
+  if (isDir) {
+    const folderThumb =
+      typeof buildFolderThumbnailHtml === "function"
+        ? buildFolderThumbnailHtml(itemObj, iconClass, iconColor)
+        : `<i class="${iconClass}" style="font-size:42px;color:${iconColor};"></i>`;
+
+    let edgeBadge = "";
+    if (itemObj.shared_edge_label) {
+      edgeBadge = `
+        <span class="folder-edge-cloud-pill" title="${escapeHtmlSafe(itemObj.shared_edge_label)}">
+          <i class="ri-share-forward-fill" style="color:${isExpired ? "#ef4444" : "#10b981"};"></i>
+          <span class="ps-marquee-wrap">
+            <span class="ps-marquee-track">${escapeHtmlSafe(itemObj.shared_edge_label)}</span>
+          </span>
+        </span>`;
+    } else if (typeof getFolderEdgeCloudBadgeHTML === "function") {
+      edgeBadge = getFolderEdgeCloudBadgeHTML(itemObj);
+    }
+
+    const expiredStatusLine = isExpired
+      ? `<div onclick="event.stopPropagation(); notifyOwnerDriveExpired('${escapeJsArg(itemObj.share_id || "")}', this);"
+              title="Click to notify ${escapeHtmlSafe(itemObj.owner_name || "Owner")} to reconnect"
+              style="color:#ef4444;font-size:11.5px;font-weight:800;line-height:1.3;cursor:pointer;margin-top:2px;">
+           Session Expired •<br/>Notify ${escapeHtmlSafe(itemObj.owner_name || "Owner")}
+         </div>`
+      : "";
+
+    return `
+      <div class="file-thumbnail-zone" id="${thumbId}" style="position:relative;height:104px;margin-bottom:10px;${isExpired ? "opacity:0.65;filter:saturate(0.75);" : ""}">
+        ${folderThumb}
+        ${edgeBadge}
+      </div>
+      <div class="file-info" style="flex-direction:column;align-items:center;text-align:center;gap:5px;">
+        <span class="ps-marquee-wrap" title="${escapeHtmlSafe(itemObj.name)}" style="width:100%;">
+          <span class="ps-marquee-track" style="font-weight:700;font-size:13.5px;color:var(--text-title);${isExpired ? "opacity:0.75;" : ""}">${escapeHtmlSafe(itemObj.name)}</span>
+        </span>
+        ${(badgeHtml || actionBtnHtml) ? `
+          <div style="display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;width:100%;">
+            ${badgeHtml}
+            ${actionBtnHtml}
+          </div>
+        ` : ""}
+        ${expiredStatusLine}
+      </div>`;
+  }
+
+  return `
+    <div class="file-thumbnail-zone" id="${thumbId}" style="position:relative;${isExpired ? "opacity:0.65;" : ""}">
+      <div class="vault-spinner"></div>
+    </div>
+    <div class="file-info" style="flex-direction:column;align-items:flex-start;gap:6px;">
+      <div style="display:flex;align-items:center;gap:6px;width:100%;">
+        <i class="${iconClass}" style="color:${iconColor};font-size:15px;flex-shrink:0;"></i>
+        <span class="ps-marquee-wrap" title="${escapeHtmlSafe(itemObj.name)}" style="flex:1;min-width:0;">
+          <span class="ps-marquee-track" style="font-weight:700;">${escapeHtmlSafe(itemObj.name)}</span>
+        </span>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;width:100%;gap:4px;flex-wrap:wrap;">
+        ${badgeHtml || `<span style="font-size:11px;color:var(--text-sub);">${escapeHtmlSafe(subText)}</span>`}
+        ${actionBtnHtml}
+      </div>
+    </div>`;
+}
+
 function renderSharedCircleItemsInExplorer() {
-    if (window.activeSocialFilter.type === "shared_folder_view") return;
   const grid = document.getElementById("main-explorer-grid");
   const pathDisplay = document.getElementById("current-folder-path-display");
   if (!grid || !window.activeSocialFilter) return;
+
+  if (window.activeSocialFilter.type === "shared_folder_view" && window.activeSharedFolderSession) {
+    const { shareItem, breadcrumbs } = window.activeSharedFolderSession;
+    const cur = breadcrumbs[breadcrumbs.length - 1] || {};
+    openSharedFolderInExplorer(shareItem, cur.cloud_id || null, cur.remote_path || null, false, null);
+    return;
+  }
 
   const { type, id, label, direction = "all" } = window.activeSocialFilter;
   if (pathDisplay) {
@@ -771,43 +922,72 @@ function renderSharedCircleItemsInExplorer() {
 
   grid.className = "file-grid";
   grid.style.display = "";
-  grid.innerHTML =
-    subTabsBar +
-    items
-      .map((s) => {
-        const isDir = s.item_type === "folder";
-        const badgeHtml = s.is_owner
-          ? `<span style="font-size:10.5px;padding:2px 7px;border-radius:6px;background:rgba(168,85,247,0.14);color:#a855f7;font-weight:700;">To: ${escapeHtmlSafe(s.target_display_name)}${s.target_type === "group" ? " (Group)" : ""}</span>`
-          : `<span style="font-size:10.5px;padding:2px 7px;border-radius:6px;background:rgba(16,185,129,0.14);color:#10b981;font-weight:700;">From: ${escapeHtmlSafe(s.owner_name || "Peer")}${s.target_type === "group" ? ` • ${escapeHtmlSafe(s.target_display_name)}` : ""}</span>`;
+  grid.innerHTML = subTabsBar;
 
-        const unshareBtn = s.is_owner
-          ? `<button type="button" title="Stop Sharing" onclick="revokeSharedItem('${escapeJsArg(s.share_id)}', event)" style="background:none;border:1px solid var(--border);color:#ef4444;border-radius:6px;padding:2px 6px;font-size:10.5px;cursor:pointer;"><i class="ri-close-circle-line"></i> Unshare</button>`
-          : "";
+  items.forEach((s) => {
+    const isDir = s.item_type === "folder";
+    const thumbId = `shared-thumb-${Math.random().toString(36).substring(2, 9)}`;
 
-        return `
-        <div class="file-card" onclick="openSharedItemDirect('${escapeJsArg(s.share_id)}')">
-          <div class="file-thumbnail-zone" style="height:92px;display:flex;align-items:center;justify-content:center;">
-            <i class="${isDir ? "ri-folder-shared-fill" : s.file_type === "pdf" ? "ri-file-pdf-2-fill" : "ri-image-2-fill"}" style="font-size:40px;color:${isDir ? "#a855f7" : "#FF8132"};"></i>
-          </div>
-          <div class="file-info" style="flex-direction:column;align-items:flex-start;gap:6px;">
-            <div style="font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%;">${escapeHtmlSafe(s.item_name)}</div>
-            <div style="display:flex;align-items:center;justify-content:space-between;width:100%;gap:4px;flex-wrap:wrap;">
-              ${badgeHtml}
-              ${unshareBtn}
-            </div>
-          </div>
-        </div>`;
-      })
-      .join("");
+    const senderLabel = `From: ${s.owner_name || "Peer"}${
+      s.target_type === "group" ? ` • ${s.target_display_name}` : ""
+    }`;
+
+    const badgeHtml = s.is_owner
+      ? `<span style="font-size:10.5px;padding:2px 7px;border-radius:6px;background:rgba(168,85,247,0.14);color:#a855f7;font-weight:700;">To: ${escapeHtmlSafe(s.target_display_name)}${s.target_type === "group" ? " (Group)" : ""}</span>`
+      : isDir
+      ? ""
+      : `<span style="font-size:10.5px;padding:2px 7px;border-radius:6px;background:rgba(16,185,129,0.14);color:#10b981;font-weight:700;"><i class="ri-share-forward-fill"></i> ${escapeHtmlSafe(senderLabel)}</span>`;
+
+    const unshareBtn = s.is_owner
+      ? `<button type="button" title="Stop Sharing" onclick="revokeSharedItem('${escapeJsArg(s.share_id)}', event)" style="background:none;border:1px solid var(--border);color:#ef4444;border-radius:6px;padding:2px 6px;font-size:10.5px;cursor:pointer;"><i class="ri-close-circle-line"></i> Unshare</button>`
+      : "";
+
+    const normalizedItem = {
+      share_id: s.share_id,
+      name: s.item_name,
+      type: isDir ? "folder" : "file",
+      file_type: s.file_type || "pdf",
+      cloud_id: s.cloud_id || null,
+      account_id: s.account_id || null,
+      account_name: s.account_name || "Shared Vault",
+      shared_edge_label: !s.is_owner && isDir ? senderLabel : "",
+      owner_drive_expired: Boolean(!s.is_owner && s.owner_drive_expired),
+      owner_name: s.owner_name || "Owner",
+      provider: s.provider || "google",
+      storage_id: s.storage_id || null,
+      remote_path: s.remote_path || null,
+      owner_id: s.owner_id || null,
+      children: s.children || []
+    };
+
+    const card = document.createElement("div");
+    card.className = `file-card ${isDir ? "is-folder-card" : ""}`;
+    card.innerHTML = _buildSharedExplorerCardHtml(normalizedItem, thumbId, badgeHtml, unshareBtn);
+    card.onclick = () => openSharedItemDirect(s.share_id);
+    grid.appendChild(card);
+
+    if (!isDir && !normalizedItem.owner_drive_expired && typeof fetchAndRenderSingleThumbnail === "function") {
+      const relPath = s.item_path || s.item_name;
+      setTimeout(() => fetchAndRenderSingleThumbnail(relPath, normalizedItem, thumbId), 15);
+    }
+  });
+
+  if (typeof applySmartNameMarquee === "function") {
+    applySmartNameMarquee(grid);
+  }
 }
-
-window.activeSharedFolderSession = null; // { shareItem, breadcrumbs: [{ label, cloud_id, remote_path }] }
 
 async function openSharedItemDirect(shareId) {
   const item = (window.socialCircleState.shared_items || []).find(
     (s) => String(s.share_id) === String(shareId)
   );
   if (!item) return;
+
+  // Instant intercept when owner's drive session is expired — zero slow loading wait!
+  if (item.owner_drive_expired && !item.is_owner) {
+    await notifyOwnerDriveExpired(item.share_id, null);
+    return;
+  }
 
   if (item.item_type === "folder") {
     await openSharedFolderInExplorer(item, null, null, true);
@@ -906,11 +1086,39 @@ async function openSharedFolderInExplorer(shareItem, subCloudId = null, subRemot
     const data = await res.json();
 
     if (!res.ok || !data.success) {
-      grid.innerHTML = `<div style="text-align:center;color:#ef4444;padding:24px;font-weight:700;">${escapeHtmlSafe(data.error || "Could not load shared folder")}</div>`;
+      const isExpired = data.error_code === "OWNER_DRIVE_EXPIRED" || res.status === 401;
+      const ownerLabel = escapeHtmlSafe(shareItem.owner_name || "The owner");
+
+      if (isExpired && !shareItem.is_owner) {
+        grid.className = "file-grid empty-state";
+        grid.style.display = "flex";
+        grid.style.alignItems = "center";
+        grid.style.justifyContent = "center";
+        grid.innerHTML = `
+          <div style="max-width:420px;text-align:center;padding:28px 22px;border-radius:16px;background:var(--surface-card);border:1px solid rgba(245,158,11,0.4);">
+            <div style="width:52px;height:52px;border-radius:50%;background:rgba(245,158,11,0.15);color:#f59e0b;display:flex;align-items:center;justify-content:center;font-size:26px;margin:0 auto 12px;">
+              <i class="ri-cloud-off-line"></i>
+            </div>
+            <div style="font-size:15px;font-weight:800;color:var(--text-title);margin-bottom:6px;">
+              ${ownerLabel}'s Cloud Drive Session Expired
+            </div>
+            <div style="font-size:12.5px;color:var(--text-sub);line-height:1.5;margin-bottom:16px;">
+              This folder appears empty because <b>${ownerLabel}</b> needs to reconnect their ${(shareItem.provider || "Cloud").toUpperCase()} account.
+            </div>
+            <button type="button" class="ps-social-btn-send" onclick="notifyOwnerDriveExpired('${escapeJsArg(shareItem.share_id)}', this)">
+              <i class="ri-notification-3-line"></i> Notify ${ownerLabel} to Reconnect
+            </button>
+          </div>`;
+      } else {
+        grid.innerHTML = `<div style="text-align:center;color:#ef4444;padding:24px;font-weight:700;">${escapeHtmlSafe(data.error || "Could not load shared folder")}</div>`;
+      }
       return;
     }
 
     const items = data.items || [];
+    if (!subCloudId && !subRemotePath) {
+      shareItem.children = items;
+    }
     if (items.length === 0) {
       grid.innerHTML = `<div style="text-align:center;color:var(--text-sub);padding:28px;"><i class="ri-folder-open-line" style="font-size:40px;opacity:0.5;"></i><div style="font-weight:700;color:var(--text-title);margin-top:6px;">This shared folder is empty</div></div>`;
       return;
@@ -918,61 +1126,101 @@ async function openSharedFolderInExplorer(shareItem, subCloudId = null, subRemot
 
     grid.className = "file-grid";
     grid.style.display = "";
-    grid.innerHTML = items
-      .map((child, idx) => {
-        const isDir = child.type === "folder";
-        const icon = isDir
-          ? "ri-folder-3-fill"
-          : child.file_type === "pdf"
-          ? "ri-file-pdf-2-fill"
-          : "ri-image-2-fill";
-        const col = isDir ? "#FF8132" : child.file_type === "pdf" ? "#ef4444" : "#3b82f6";
-        return `
-        <div class="file-card" data-shared-child-idx="${idx}">
-          <div class="file-thumbnail-zone" style="height:94px;display:flex;align-items:center;justify-content:center;">
-            <i class="${icon}" style="font-size:42px;color:${col};"></i>
-          </div>
-          <div class="file-info" style="flex-direction:column;align-items:flex-start;gap:4px;">
-            <div style="font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%;">${escapeHtmlSafe(child.name)}</div>
-            <div style="font-size:11px;color:var(--text-sub);">${isDir ? "Shared Subfolder" : (typeof formatFileSize === "function" ? formatFileSize(child.size) : "")}</div>
-          </div>
-        </div>`;
-      })
-      .join("");
+    grid.innerHTML = "";
 
-    grid.querySelectorAll("[data-shared-child-idx]").forEach((cardEl) => {
-      const idx = Number(cardEl.getAttribute("data-shared-child-idx"));
-      const child = items[idx];
+    items.forEach((child) => {
+      const isDir = child.type === "folder";
+      const thumbId = `shared-subthumb-${Math.random().toString(36).substring(2, 9)}`;
+      const subText = isDir
+        ? `${(child.children || []).length} items`
+        : typeof formatFileSize === "function"
+        ? formatFileSize(child.size || 0)
+        : "";
+
+      const enrichedChild = {
+        ...child,
+        account_id: child.account_id || shareItem.account_id || null,
+        account_name: child.account_name || shareItem.account_name || "Shared Vault",
+        shared_edge_label: !shareItem.is_owner && isDir ? `From: ${shareItem.owner_name || "Peer"}` : "",
+        provider: child.provider || shareItem.provider || "google",
+        storage_id: child.storage_id || shareItem.storage_id || null,
+        owner_id: shareItem.owner_id || null
+      };
+
+      const cardEl = document.createElement("div");
+      cardEl.className = `file-card ${isDir ? "is-folder-card" : ""}`;
+      cardEl.innerHTML = _buildSharedExplorerCardHtml(enrichedChild, thumbId, "", "", subText);
       cardEl.onclick = () => {
-        if (child.type === "folder") {
+        if (isDir) {
           openSharedFolderInExplorer(
             shareItem,
-            child.cloud_id || "",
-            child.remote_path || "",
+            enrichedChild.cloud_id || "",
+            enrichedChild.remote_path || "",
             false,
-            child.name
+            enrichedChild.name
           );
         } else if (typeof showIntegratedPreview === "function") {
           showIntegratedPreview(
-            child.item_path || `${shareItem.item_name}/${child.name}`,
-            child.file_type || "pdf",
+            enrichedChild.item_path || `${shareItem.item_name}/${enrichedChild.name}`,
+            enrichedChild.file_type || "pdf",
             cardEl,
             "",
-            child.cloud_id || shareItem.cloud_id || null,
-            child.account_id || shareItem.account_id || null,
-            shareItem.account_name || "Shared Vault",
-            child.provider || shareItem.provider || "google",
-            child.storage_id || shareItem.storage_id || null,
-            child.remote_path || null
+            enrichedChild.cloud_id || shareItem.cloud_id || null,
+            enrichedChild.account_id || shareItem.account_id || null,
+            enrichedChild.account_name || "Shared Vault",
+            enrichedChild.provider || shareItem.provider || "google",
+            enrichedChild.storage_id || shareItem.storage_id || null,
+            enrichedChild.remote_path || null
           );
         }
       };
+      grid.appendChild(cardEl);
+
+      if (!isDir && typeof fetchAndRenderSingleThumbnail === "function") {
+        const relPath = enrichedChild.item_path || `${shareItem.item_name}/${enrichedChild.name}`;
+        setTimeout(() => fetchAndRenderSingleThumbnail(relPath, enrichedChild, thumbId), 15);
+      }
     });
+
+    if (typeof applySmartNameMarquee === "function") {
+      applySmartNameMarquee(grid);
+    }
   } catch (e) {
     grid.innerHTML = `<div style="text-align:center;color:#ef4444;padding:24px;">Network error while loading shared folder.</div>`;
   }
 }
 window.openSharedFolderInExplorer = openSharedFolderInExplorer;
+
+async function notifyOwnerDriveExpired(shareId, btnEl) {
+  if (!shareId) return;
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.innerHTML = `<i class="ri-loader-4-line"></i> Sending Alert...`;
+  }
+  try {
+    const res = await fetch("/api/social/notify-owner", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ share_id: shareId })
+    });
+    const data = await res.json();
+    if (data.success) {
+      if (typeof showToast === "function") {
+        showToast(data.message || "Owner notified!", "success");
+      }
+      if (btnEl) {
+        btnEl.innerHTML = `<i class="ri-check-double-line"></i> Owner Notified`;
+        btnEl.style.background = "#10b981";
+      }
+    } else {
+      if (typeof showToast === "function") showToast(data.error || "Could not notify owner", "error");
+      if (btnEl) btnEl.disabled = false;
+    }
+  } catch (e) {
+    if (btnEl) btnEl.disabled = false;
+  }
+}
+window.notifyOwnerDriveExpired = notifyOwnerDriveExpired;
 
 function jumpSharedFolderBreadcrumb(idx) {
   if (!window.activeSharedFolderSession) return;
@@ -985,9 +1233,6 @@ function jumpSharedFolderBreadcrumb(idx) {
 window.jumpSharedFolderBreadcrumb = jumpSharedFolderBreadcrumb;
 
 document.addEventListener("DOMContentLoaded", () => {
-  setTimeout(() => {
-    if (typeof loadSocialCircleData === "function") {
-      loadSocialCircleData();
-    }
-  }, 400);
+  hydrateInitialSocialState();
+  loadSocialCircleData();
 });

@@ -1,14 +1,16 @@
 import os
 import gc
 import requests
-from flask import Flask
+from flask import Flask, session
 from dotenv import load_dotenv
-from db_setup import init_db
+from db_setup import init_db, get_user_social_circle_db, get_shared_items_for_user_db
 import socket
 import urllib3.util.connection as urllib3_cn
 
+
 def _allowed_gai_family():
     return socket.AF_INET
+
 
 urllib3_cn.allowed_gai_family = _allowed_gai_family
 
@@ -36,9 +38,29 @@ init_db()
 
 @app.context_processor
 def inject_app_meta():
+    social_bootstrap = {
+        "friends": [],
+        "pending_requests": [],
+        "groups": [],
+        "shared_items": []
+    }
+    try:
+        if session.get("is_authenticated"):
+            uid = session.get("user_id") or session.get("session_id")
+            if uid and uid not in ("user", "shared"):
+                circle = get_user_social_circle_db(uid)
+                shared = get_shared_items_for_user_db(uid)
+                social_bootstrap = {
+                    **circle,
+                    "shared_items": shared
+                }
+    except Exception:
+        pass
+
     return {
         "app_version": "v2.2.0",
-        "app_name": "PrintSafe Cloud"
+        "app_name": "PrintSafe Cloud",
+        "initial_social_data": social_bootstrap
     }
 
 
