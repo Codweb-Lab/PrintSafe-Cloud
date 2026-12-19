@@ -99,10 +99,16 @@ def init_db():
                 status TEXT,
                 created_at REAL,
                 device_info TEXT DEFAULT 'Desktop Browser',
+                approved_by_device TEXT DEFAULT 'Mobile Device',
                 is_restricted INTEGER DEFAULT 1,
                 mask_folders INTEGER DEFAULT 0,
                 disable_profile INTEGER DEFAULT 1,
-                allow_print INTEGER DEFAULT 1
+                allow_print INTEGER DEFAULT 1,
+                hide_quota INTEGER DEFAULT 1,
+                mask_emails INTEGER DEFAULT 1,
+                hide_dashboard INTEGER DEFAULT 1,
+                hide_inactive_drives INTEGER DEFAULT 1,
+                hide_social_sharing INTEGER DEFAULT 1
             )
         ''')
         cursor.execute("PRAGMA table_info(secure_qr_vault)")
@@ -110,10 +116,16 @@ def init_db():
         for col_name, col_def in [
             ("owner_id", "TEXT DEFAULT 'admin'"),
             ("device_info", "TEXT DEFAULT 'Desktop Browser'"),
+            ("approved_by_device", "TEXT DEFAULT 'Mobile Device'"),
             ("is_restricted", "INTEGER DEFAULT 1"),
             ("mask_folders", "INTEGER DEFAULT 0"),
             ("disable_profile", "INTEGER DEFAULT 1"),
-            ("allow_print", "INTEGER DEFAULT 1")
+            ("allow_print", "INTEGER DEFAULT 1"),
+            ("hide_quota", "INTEGER DEFAULT 1"),
+            ("mask_emails", "INTEGER DEFAULT 1"),
+            ("hide_dashboard", "INTEGER DEFAULT 1"),
+            ("hide_inactive_drives", "INTEGER DEFAULT 1"),
+            ("hide_social_sharing", "INTEGER DEFAULT 1")
         ]:
             if col_name not in qr_cols:
                 cursor.execute(f"ALTER TABLE secure_qr_vault ADD COLUMN {col_name} {col_def}")
@@ -508,8 +520,8 @@ def create_qr_session_db(device_label="Desktop"):
         conn.execute("DELETE FROM secure_qr_vault WHERE status = 'pending' AND ? - created_at > 30", (now,))
         conn.execute('''
             INSERT INTO secure_qr_vault 
-            (session_id, status, created_at, device_info, is_restricted, mask_folders, disable_profile, allow_print) 
-            VALUES (?, 'pending', ?, ?, 1, 0, 1, 1)
+            (session_id, status, created_at, device_info, is_restricted, mask_folders, disable_profile, allow_print, hide_quota, mask_emails, hide_dashboard, hide_inactive_drives, hide_social_sharing) 
+            VALUES (?, 'pending', ?, ?, 1, 0, 1, 1, 1, 1, 1, 1, 1)
         ''', (session_id, now, device_label))
         conn.commit()
         return session_id
@@ -522,12 +534,14 @@ def create_qr_session_db(device_label="Desktop"):
 
 
 def get_qr_session_db(session_id):
-    """Fetches a QR session record by session_id."""
+    """Fetches a QR session record by session_id including owner_id and all restriction flags."""
     conn = None
     try:
         conn = get_db_connection()
         row = conn.execute('''
-            SELECT session_id, status, created_at, device_info, is_restricted, mask_folders, disable_profile, allow_print 
+            SELECT session_id, owner_id, approved_by_device, status, created_at, device_info,
+                   is_restricted, mask_folders, disable_profile, allow_print,
+                   hide_quota, mask_emails, hide_dashboard, hide_inactive_drives, hide_social_sharing
             FROM secure_qr_vault WHERE session_id = ?
         ''', (session_id,)).fetchone()
         return dict(row) if row else None
@@ -539,16 +553,23 @@ def get_qr_session_db(session_id):
             conn.close()
 
 
-def approve_qr_session_db(session_id):
-    """Marks a pending QR session as authenticated in restricted mode."""
+def approve_qr_session_db(session_id, owner_id=None, approved_by_device="Mobile Device"):
+    """Marks a pending QR session as authenticated and saves the approving mobile device name."""
     conn = None
     try:
         conn = get_db_connection()
-        conn.execute('''
-            UPDATE secure_qr_vault 
-            SET status = 'authenticated', created_at = ?, is_restricted = 1, disable_profile = 1 
-            WHERE session_id = ?
-        ''', (time.time(), session_id))
+        if owner_id:
+            conn.execute('''
+                UPDATE secure_qr_vault 
+                SET status = 'authenticated', owner_id = ?, approved_by_device = ?, created_at = ?, is_restricted = 1, disable_profile = 1 
+                WHERE session_id = ?
+            ''', (owner_id, approved_by_device, time.time(), session_id))
+        else:
+            conn.execute('''
+                UPDATE secure_qr_vault 
+                SET status = 'authenticated', approved_by_device = ?, created_at = ?, is_restricted = 1, disable_profile = 1 
+                WHERE session_id = ?
+            ''', (approved_by_device, time.time(), session_id))
         conn.commit()
     except sqlite3.Error as e:
         print(f"[QR APPROVE ERROR]: {e}")
@@ -557,23 +578,40 @@ def approve_qr_session_db(session_id):
             conn.close()
 
 
-def list_authenticated_qr_sessions_db():
-    """Returns all currently active paired desktop sessions."""
+def list_authenticated_qr_sessions_db(owner_id=None):
+    """Returns currently active paired desktop sessions (optionally scoped by owner_id)."""
     conn = None
     try:
         conn = get_db_connection()
-        rows = conn.execute('''
-            SELECT session_id, device_info, created_at, is_restricted, mask_folders, disable_profile, allow_print 
-            FROM secure_qr_vault WHERE status = 'authenticated' ORDER BY created_at DESC
-        ''').fetchall()
+        if owner_id:
+            rows = conn.execute('''
+                SELECT session_id, owner_id, approved_by_device, device_info, created_at,
+                       is_restricted, mask_folders, disable_profile, allow_print,
+                       hide_quota, mask_emails, hide_dashboard, hide_inactive_drives, hide_social_sharing
+                FROM secure_qr_vault WHERE status = 'authenticated' AND owner_id = ? ORDER BY created_at DESC
+            ''', (owner_id,)).fetchall()
+        else:
+            rows = conn.execute('''
+                SELECT session_id, owner_id, approved_by_device, device_info, created_at,
+                       is_restricted, mask_folders, disable_profile, allow_print,
+                       hide_quota, mask_emails, hide_dashboard, hide_inactive_drives, hide_social_sharing
+                FROM secure_qr_vault WHERE status = 'authenticated' ORDER BY created_at DESC
+            ''').fetchall()
         return [{
             "session_id": r["session_id"],
+            "owner_id": r["owner_id"],
+            "approved_by_device": r["approved_by_device"] or "Mobile Device",
             "device_info": r["device_info"] or "Desktop Session",
             "connected_at": r["created_at"],
             "is_restricted": bool(r["is_restricted"]),
             "mask_folders": bool(r["mask_folders"]),
             "disable_profile": bool(r["disable_profile"]),
-            "allow_print": bool(r["allow_print"])
+            "allow_print": bool(r["allow_print"]),
+            "hide_quota": bool(r["hide_quota"]),
+            "mask_emails": bool(r["mask_emails"]),
+            "hide_dashboard": bool(r["hide_dashboard"]),
+            "hide_inactive_drives": bool(r["hide_inactive_drives"]),
+            "hide_social_sharing": bool(r["hide_social_sharing"])
         } for r in rows]
     except sqlite3.Error as e:
         print(f"[QR LIST ERROR]: {e}")
@@ -585,7 +623,12 @@ def list_authenticated_qr_sessions_db():
 
 def update_qr_restriction_field_db(session_id, field, bool_val):
     """Updates a specific live restriction toggle for one or all paired desktops."""
-    if field not in ['is_restricted', 'mask_folders', 'disable_profile', 'allow_print']:
+    allowed = [
+        'is_restricted', 'mask_folders', 'disable_profile', 'allow_print',
+        'hide_quota', 'mask_emails', 'hide_dashboard',
+        'hide_inactive_drives', 'hide_social_sharing'
+    ]
+    if field not in allowed:
         return False
     val = 1 if bool_val else 0
     conn = None
@@ -872,12 +915,15 @@ def get_latest_sync_state_db():
     conn = None
     try:
         conn = get_db_connection()
-        ev = conn.execute("SELECT MAX(event_id) as id, filename, folder_path, created_at FROM vault_sync_events").fetchone()
+        ev = conn.execute(
+            "SELECT event_id, event_type, filename, folder_path, created_at FROM vault_sync_events ORDER BY event_id DESC LIMIT 1"
+        ).fetchone()
         cnt = conn.execute("SELECT COUNT(*) as c FROM secure_qr_vault WHERE status = 'authenticated'").fetchone()
         latest = None
-        if ev and ev["id"]:
+        if ev and ev["event_id"]:
             latest = {
-                "event_id": ev["id"],
+                "event_id": ev["event_id"],
+                "event_type": ev["event_type"],
                 "filename": ev["filename"],
                 "folder_path": ev["folder_path"],
                 "created_at": ev["created_at"]

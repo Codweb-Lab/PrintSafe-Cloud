@@ -46,7 +46,8 @@ let activeRestrictions = {
   is_restricted: false,
   mask_folders: false,
   disable_profile: false,
-  allow_print: true
+  allow_print: true,
+  allow_p2p_drives: true
 };
 let lastSeenSyncEventId = null;
 let backgroundSyncInterval = null;
@@ -66,7 +67,7 @@ function formatFileSize(bytes) {
 window.formatFileSize = formatFileSize;
 
 function getDisplayFolderName(rawName) {
-  if (activeRestrictions.mask_folders) return "xxxxx";
+  if (activeRestrictions.is_restricted && activeRestrictions.mask_folders) return "xxxxx";
   return rawName;
 }
 

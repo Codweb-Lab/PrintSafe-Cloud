@@ -9,12 +9,14 @@ let accountFormState = { mode: "add", provider: "google", accountId: "" };
 let pendingDeleteAccountId = null;
 let editingRemoteStorageId = null;
 let connectedRemoteStoragesList = [];
+let isQrPairedDesktop = false;
 window.activeWorkspaceTab = window.activeWorkspaceTab || "dashboard";
 
 function isQrRestrictedSession() {
-  return (
-    (typeof sessionLoginType !== "undefined" && sessionLoginType === "qr_restricted") ||
-    Boolean(typeof activeRestrictions !== "undefined" && activeRestrictions && activeRestrictions.is_restricted)
+  return Boolean(
+    typeof activeRestrictions !== "undefined" &&
+    activeRestrictions &&
+    activeRestrictions.is_restricted
   );
 }
 
@@ -61,10 +63,20 @@ function updateUploadButtonVisibility() {
 }
 window.updateUploadButtonVisibility = updateUploadButtonVisibility;
 
+function maskEmailForPrivacy(email) {
+  if (!email || !email.includes("@")) return email || "Connected Drive";
+  const [name, domain] = email.split("@");
+  return `${name.charAt(0)}***@${domain}`;
+}
+
 function getCloudAccountDisplayLabel(acc) {
   const custom = (acc.custom_name || "").trim();
   if (custom) return custom;
-  return (acc.email || acc.account_id || "Connected Drive").trim();
+  const raw = (acc.email || acc.account_id || "Connected Drive").trim();
+  if (isQrRestrictedSession() && activeRestrictions.mask_emails && raw.includes("@")) {
+    return maskEmailForPrivacy(raw);
+  }
+  return raw;
 }
 
 function updateCombinedSidebarStorageBar() {
@@ -215,6 +227,9 @@ async function bootAuthenticatedDashboard() {
     if (typeof sess.latest_event_id === "number") lastSeenSyncEventId = sess.latest_event_id;
     if (sess.restrictions) activeRestrictions = sess.restrictions;
     if (sess.login_type) sessionLoginType = sess.login_type;
+    if (sess.login_type === "qr_restricted" || sess.is_qr_session) {
+      isQrPairedDesktop = true;
+    }
     applyFeatureFlagsToUserUI(sess.features || {});
     hydrateHeaderUserIdentity(sess);
 
@@ -347,14 +362,143 @@ function applyFeatureFlagsToUserUI(features) {
   if (printPill) printPill.style.display = features.print_wishlist_queue === false ? "none" : "";
 }
 
+function forceCloseRestrictedModalsAndDrawers() {
+  const modalIdsToClose = [
+    "cloud-sync-modal",
+    "cloud-account-form-modal",
+    "confirm-action-modal",
+    "remote-storage-modal",
+    "remote-storage-form-modal",
+    "user-profile-modal",
+    "connected-devices-modal",
+    "mobile-dashboard-scanner-modal"
+  ];
+
+  modalIdsToClose.forEach((id) => {
+    const el = document.getElementById(id);
+    if (el && el.style.display !== "none") {
+      el.style.display = "none";
+    }
+  });
+
+  const pickerDrawer = document.getElementById("cloud-picker-drawer");
+  if (pickerDrawer && pickerDrawer.classList.contains("open")) {
+    pickerDrawer.classList.remove("open");
+    activeBrowseAccount = null;
+    cloudNavigationStack = [];
+  }
+
+  ["profile-menu-dropdown", "notification-popover-dropdown"].forEach((id) => {
+    const dd = document.getElementById(id);
+    if (dd) dd.style.display = "none";
+  });
+
+  const uploadMenu = document.getElementById("floating-upload-menu");
+  if (uploadMenu) uploadMenu.classList.remove("open");
+
+  if (typeof closeFloatingUploadMenu === "function") {
+    closeFloatingUploadMenu();
+  }
+}
+
 function applyLiveRestrictionsUI() {
   const isRestricted = isQrRestrictedSession();
   const disableProf = isRestricted && activeRestrictions.disable_profile;
+  const allowPrint = !isRestricted || activeRestrictions.allow_print !== false;
+  const hideQuota = isRestricted && activeRestrictions.hide_quota;
+  const hideDashboard = isRestricted && activeRestrictions.hide_dashboard;
+  const hideDeviceController = isRestricted || isQrPairedDesktop;
 
   const badge = document.getElementById("restricted-mode-indicator");
   if (badge) badge.style.display = isRestricted ? "inline-flex" : "none";
 
-  // Keep connected drives & provider drawers visible under "All Vault Files" in QR mode
+  // 1. Header connected-devices-pill hide/show (ALWAYS hidden on QR-paired desktops, even in Unrestricted Mode)
+  document
+    .querySelectorAll('#connected-devices-pill, .connected-devices-pill, [onclick*="openConnectedDevicesModal"]')
+    .forEach((el) => {
+      el.style.display = hideDeviceController ? "none" : "";
+    });
+
+  // 2. Notification Bell & Mobile Disconnect FAB hide/show
+  const notifWrapper = document.querySelector(".notification-popover-wrapper");
+  if (notifWrapper) notifWrapper.style.display = isRestricted ? "none" : "";
+
+  const mobileDiscFab = document.getElementById("mobile-floating-disconnect-btn");
+  if (mobileDiscFab && hideDeviceController) mobileDiscFab.style.display = "none";
+
+  // 3. Sidebar Security & Devices section hide/show
+  document
+    .querySelectorAll(
+      '#sidebar-security-section, .sidebar-security-group, [onclick*="togglePasswordModal"], [onclick*="openUserProfileModal"]'
+    )
+    .forEach((el) => {
+      const section = el.closest(".sidebar-section, .rail-group") || el;
+      section.style.display = isRestricted ? "none" : "";
+    });
+
+  // 4. Combined Storage Quota Bar
+  const quotaBarEl =
+    document.getElementById("sidebar-combined-quota-fill")?.closest(".sidebar-storage-card, .storage-quota-box, .sidebar-section") ||
+    document.getElementById("sidebar-combined-quota-text")?.parentElement?.parentElement;
+  if (quotaBarEl) quotaBarEl.style.display = hideQuota ? "none" : "";
+
+  // 5. Dashboard Overview Tab
+  const dashNavBtn = document.getElementById("nav-dashboard-btn");
+  if (dashNavBtn) dashNavBtn.style.display = hideDashboard ? "none" : "";
+  if (hideDashboard && window.activeWorkspaceTab === "dashboard") {
+    const allVaultBtn = document.getElementById("nav-all-vault-btn");
+    if (allVaultBtn) allVaultBtn.click();
+  }
+
+  // 6. Sub-restriction: Hide/Show People & Groups sidebar section & dashboard button
+  const shouldHidePeopleGroups = Boolean(isRestricted && activeRestrictions.hide_social_sharing);
+
+  document
+    .querySelectorAll(
+      '.master-only-nav, [onclick*="openSocial"], [onclick*="openShared"], [onclick*="Groups"], [onclick*="AddPeople"]'
+    )
+    .forEach((btn) => {
+      const txt = (btn.innerText || "").toLowerCase();
+      const onclickAttr = (btn.getAttribute("onclick") || "").toLowerCase();
+      const isPeopleOrGroup =
+        txt.includes("group") ||
+        txt.includes("people") ||
+        onclickAttr.includes("social") ||
+        onclickAttr.includes("group") ||
+        onclickAttr.includes("people");
+
+      if (isPeopleOrGroup) {
+        btn.style.display = shouldHidePeopleGroups ? "none" : "";
+      } else {
+        btn.style.display = isRestricted ? "none" : "";
+      }
+    });
+
+  // Fallback: Directly scan sidebar nav items for exact "Groups" and "Add People" links
+  const sidebarEl = document.querySelector("aside, .sidebar, .left-rail, .nav-sidebar");
+  if (sidebarEl) {
+    sidebarEl.querySelectorAll("button, a, .rail-btn, .nav-item").forEach((item) => {
+      const label = (item.innerText || "").trim().toLowerCase();
+      if (label === "groups" || label.startsWith("groups\n") || label === "add people" || label.startsWith("add people\n")) {
+        item.style.display = shouldHidePeopleGroups ? "none" : "";
+      }
+    });
+
+    // Hide/show the "PEOPLE & GROUPS" section header
+    sidebarEl.querySelectorAll("*").forEach((el) => {
+      if (el.children.length === 0 && (el.innerText || "").trim().toUpperCase() === "PEOPLE & GROUPS") {
+        el.style.display = shouldHidePeopleGroups ? "none" : "";
+      }
+    });
+  }
+
+  // 7. Print Queue link hide if allow_print is OFF
+  const printNav = document.querySelector("[onclick*='openPrintQueueView']");
+  const printPill = document.getElementById("pill-print-queue");
+  if (printNav) printNav.style.display = allowPrint ? "" : "none";
+  if (printPill) printPill.style.display = allowPrint ? "" : "none";
+
+  // 8. Keep connected drives & provider drawers visible under "All Vault Files" in QR mode
   ["google", "onedrive", "sftp"].forEach((provider) => {
     const countEl = document.getElementById(`sidebar-${provider}-count`);
     const drawerEl = document.getElementById(`sidebar-accounts-${provider}`);
@@ -371,59 +515,35 @@ function applyLiveRestrictionsUI() {
   });
   expandAllSidebarDriveDrawersInQrMode();
 
-  updateUploadButtonVisibility();
-
-  document.querySelectorAll(".master-only-nav").forEach((btn) => {
-    btn.style.display = isRestricted ? "none" : "";
-  });
-
+  // 9. Disable Profile Menu & Avatar
   const avatar = document.querySelector(".profile-avatar-pill");
   if (avatar) {
     avatar.style.opacity = disableProf ? "0.45" : "1";
     avatar.style.cursor = disableProf ? "not-allowed" : "pointer";
+    avatar.style.pointerEvents = disableProf ? "none" : "auto";
   }
   if (disableProf) {
     const dropdown = document.getElementById("profile-menu-dropdown");
     if (dropdown) dropdown.style.display = "none";
   }
+
+  // 10. Refresh Upload FAB & force-close sensitive modals/drawers
+  updateUploadButtonVisibility();
+  if (isRestricted) {
+    forceCloseRestrictedModalsAndDrawers();
+  }
+
+  // 11. Live refresh sidebar account rows
+  if (typeof updateCloudSummaryBadges === "function") updateCloudSummaryBadges();
+  if (typeof renderSidebarAndModalSftpUI === "function") renderSidebarAndModalSftpUI();
 }
 
 // ========================================================================
 // 🖥️ CONNECTED DESKTOP SESSIONS & LIVE SYNC MONITOR
 // ========================================================================
-async function refreshConnectedSessionsCount() {
-  try {
-    const res = await fetch("/api/connected-sessions");
-    if (!res.ok) return [];
-    const data = await res.json();
-    activeSessionsCount = data.count || 0;
-
-    const headerBadge = document.getElementById("header-connected-count");
-    const mobileDiscFab = document.getElementById("mobile-floating-disconnect-btn");
-    if (headerBadge) headerBadge.innerText = activeSessionsCount;
-    if (mobileDiscFab) {
-      const isMobile = window.innerWidth <= 768 || /Mobi|Android|iPhone/i.test(navigator.userAgent);
-      mobileDiscFab.style.display = isMobile && activeSessionsCount > 0 ? "flex" : "none";
-    }
-    return data.sessions || [];
-  } catch (e) {
-    return [];
-  }
-}
-
-async function openConnectedDevicesModal(show) {
-  const modal = document.getElementById("connected-devices-modal");
-  if (!modal) return;
-  modal.style.display = show ? "flex" : "none";
-  const dropdown = document.getElementById("profile-menu-dropdown");
-  if (dropdown) dropdown.style.display = "none";
-  if (!show) return;
-
-  const listEl = document.getElementById("connected-devices-list");
-  listEl.innerHTML = `<div style="text-align:center;padding:20px;"><div class="vault-spinner" style="margin:0 auto;"></div></div>`;
-  const sessions = await refreshConnectedSessionsCount();
-
-  if (sessions.length === 0) {
+function renderConnectedDevicesListHtml(listEl, sessions) {
+  if (!listEl) return;
+  if (!sessions || sessions.length === 0) {
     listEl.innerHTML = `<div style="text-align:center;padding:30px;color:var(--text-sub);font-size:13px;"><i class="ri-computer-line" style="font-size:36px;display:block;margin-bottom:8px;opacity:0.5;"></i>No active QR desktop sessions connected right now.</div>`;
     return;
   }
@@ -439,14 +559,36 @@ async function openConnectedDevicesModal(show) {
           </div>
           <div>
             <div style="font-weight:700;font-size:13.5px;">${s.device_info} <span style="font-size:10px;background:rgba(34,197,94,0.15);color:#16a34a;padding:2px 7px;border-radius:8px;">Live QR Session</span></div>
-            <div style="font-size:11px;color:var(--text-sub);">ID: ${s.session_id.substring(0, 12)}...</div>
+            <div style="font-size:11px;color:var(--text-sub);margin-top:2px;">
+              ID: ${s.session_id.substring(0, 12)}...
+              &bull; <span style="color:var(--accent);font-weight:600;">
+                <i class="ri-smartphone-line"></i> Connected by ${s.approved_by_device || "Mobile Device"}
+              </span>
+            </div>
           </div>
         </div>
         <button onclick="killSpecificDesktopSession('${s.session_id}')" class="btn-acc-action danger">
           <i class="ri-shut-down-line"></i> Logout Device
         </button>
       </div>
-      <div style="border-top:1px solid var(--border);padding-top:10px;display:flex;flex-direction:column;gap:8px;font-size:12.5px;">
+
+      <!-- MASTER TOGGLE: Restricted Mode -->
+      <div style="border-top:1px solid var(--border);padding-top:10px;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;font-size:12.5px;">
+        <div>
+          <span style="font-weight:700;"><i class="ri-shield-keyhole-line" style="color:var(--accent);"></i> Restricted Mode</span>
+          <div style="font-size:10.5px;color:var(--text-sub);">ON: Limited access &bull; OFF: Full access &amp; P2P drives</div>
+        </div>
+        <label class="switch-toggle">
+          <input type="checkbox"
+                 ${s.is_restricted ? "checked" : ""}
+                 onchange="handleMasterRestrictToggle('${s.session_id}', this.checked)">
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <!-- SUB-RESTRICTIONS (Sirf Restricted Mode ON hone par dikhenge) -->
+      <div id="qr-sub-restrictions-${s.session_id}"
+           style="display:${s.is_restricted ? "flex" : "none"};flex-direction:column;gap:8px;font-size:12.5px;padding-left:12px;border-left:2px solid var(--accent);">
         <div style="display:flex;align-items:center;justify-content:space-between;">
           <span><i class="ri-eye-off-line" style="color:var(--accent);"></i> Mask Folder Names as <b>"xxxxx"</b></span>
           <label class="switch-toggle">
@@ -455,7 +597,7 @@ async function openConnectedDevicesModal(show) {
           </label>
         </div>
         <div style="display:flex;align-items:center;justify-content:space-between;">
-          <span><i class="ri-user-forbid-line" style="color:var(--accent);"></i> Disable Profile & Cloud Menu</span>
+          <span><i class="ri-user-forbid-line" style="color:var(--accent);"></i> Disable Profile &amp; Cloud Menu</span>
           <label class="switch-toggle">
             <input type="checkbox" ${s.disable_profile ? "checked" : ""} onchange="toggleRemoteSessionRule('${s.session_id}', 'disable_profile', this.checked)">
             <span class="slider"></span>
@@ -468,10 +610,110 @@ async function openConnectedDevicesModal(show) {
             <span class="slider"></span>
           </label>
         </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <span><i class="ri-pie-chart-line" style="color:var(--accent);"></i> Hide Total Storage Quota Bar</span>
+          <label class="switch-toggle">
+            <input type="checkbox" ${s.hide_quota ? "checked" : ""} onchange="toggleRemoteSessionRule('${s.session_id}', 'hide_quota', this.checked)">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <span><i class="ri-mail-lock-line" style="color:var(--accent);"></i> Mask Account Email Addresses</span>
+          <label class="switch-toggle">
+            <input type="checkbox" ${s.mask_emails ? "checked" : ""} onchange="toggleRemoteSessionRule('${s.session_id}', 'mask_emails', this.checked)">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <span><i class="ri-dashboard-line" style="color:var(--accent);"></i> Hide Dashboard Overview Tab</span>
+          <label class="switch-toggle">
+            <input type="checkbox" ${s.hide_dashboard ? "checked" : ""} onchange="toggleRemoteSessionRule('${s.session_id}', 'hide_dashboard', this.checked)">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <span><i class="ri-cloud-off-line" style="color:var(--accent);"></i> Hide Disabled / Expired Drives</span>
+          <label class="switch-toggle">
+            <input type="checkbox" ${s.hide_inactive_drives ? "checked" : ""} onchange="toggleRemoteSessionRule('${s.session_id}', 'hide_inactive_drives', this.checked)">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <span><i class="ri-team-line" style="color:var(--accent);"></i> Hide People &amp; Groups Sidebar</span>
+          <label class="switch-toggle">
+            <input type="checkbox" ${s.hide_social_sharing ? "checked" : ""} onchange="toggleRemoteSessionRule('${s.session_id}', 'hide_social_sharing', this.checked)">
+            <span class="slider"></span>
+          </label>
+        </div>
       </div>
     </div>`
     )
     .join("");
+}
+
+async function refreshConnectedSessionsCount() {
+  try {
+    const res = await fetch("/api/connected-sessions?t=" + Date.now());
+    if (!res.ok) return [];
+    const data = await res.json();
+    const sessions = data.sessions || [];
+    activeSessionsCount = data.count || sessions.length;
+
+    // Cache for instant 0ms modal open after page refresh
+    try {
+      sessionStorage.setItem("ps_cached_connected_sessions", JSON.stringify(sessions));
+    } catch (e) {}
+
+    const headerBadge = document.getElementById("header-connected-count");
+    const mobileDiscFab = document.getElementById("mobile-floating-disconnect-btn");
+    if (headerBadge) headerBadge.innerText = activeSessionsCount;
+    if (mobileDiscFab) {
+      const isMobile = window.innerWidth <= 768 || /Mobi|Android|iPhone/i.test(navigator.userAgent);
+      mobileDiscFab.style.display = isMobile && activeSessionsCount > 0 && !isQrPairedDesktop ? "flex" : "none";
+    }
+    return sessions;
+  } catch (e) {
+    return [];
+  }
+}
+
+async function openConnectedDevicesModal(show) {
+  if (show && isQrPairedDesktop) {
+    if (typeof showToast === "function") {
+      showToast("Connected devices can only be managed from your primary mobile/master login.", "error");
+    }
+    return;
+  }
+
+  const modal = document.getElementById("connected-devices-modal");
+  if (!modal) return;
+  modal.style.display = show ? "flex" : "none";
+  const dropdown = document.getElementById("profile-menu-dropdown");
+  if (dropdown) dropdown.style.display = "none";
+  if (!show) return;
+
+  const listEl = document.getElementById("connected-devices-list");
+  let hasCached = false;
+
+  // 1. Instant render from sessionStorage cache
+  try {
+    const cachedRaw = sessionStorage.getItem("ps_cached_connected_sessions");
+    if (cachedRaw) {
+      const cachedSessions = JSON.parse(cachedRaw);
+      if (Array.isArray(cachedSessions)) {
+        renderConnectedDevicesListHtml(listEl, cachedSessions);
+        hasCached = true;
+      }
+    }
+  } catch (e) {}
+
+  if (!hasCached && listEl) {
+    listEl.innerHTML = `<div style="text-align:center;padding:20px;"><div class="vault-spinner" style="margin:0 auto;"></div></div>`;
+  }
+
+  // 2. Fresh network fetch in background & update DOM silently
+  const freshSessions = await refreshConnectedSessionsCount();
+  renderConnectedDevicesListHtml(listEl, freshSessions);
 }
 
 async function toggleRemoteSessionRule(sessionId, field, value) {
@@ -484,6 +726,23 @@ async function toggleRemoteSessionRule(sessionId, field, value) {
     showToast("Live restriction applied on desktop!", "info");
   } catch (e) {}
 }
+
+async function handleMasterRestrictToggle(sessionId, isRestricted) {
+  const subBox = document.getElementById(`qr-sub-restrictions-${sessionId}`);
+  if (subBox) {
+    subBox.style.display = isRestricted ? "flex" : "none";
+  }
+  await toggleRemoteSessionRule(sessionId, "is_restricted", isRestricted);
+  if (typeof showToast === "function") {
+    showToast(
+      isRestricted
+        ? "Restricted Mode enabled on desktop."
+        : "Full Access granted — P2P drives enabled!",
+      isRestricted ? "info" : "success"
+    );
+  }
+}
+window.handleMasterRestrictToggle = handleMasterRestrictToggle;
 
 function killSpecificDesktopSession(sessionId) {
   openSessionConfirmModal(
@@ -531,12 +790,14 @@ function startBackgroundSyncAndRestrictionMonitor() {
   backgroundSyncInterval = setInterval(async () => {
     if (document.hidden || _bgPollConsecutiveFailures >= 3) return;
     try {
-      if (sessionLoginType === "qr_restricted" && currentSessionId) {
+      if (isQrPairedDesktop && currentSessionId) {
         const res = await fetch("/verify-private-scan/" + currentSessionId + "?t=" + Date.now());
         _bgPollConsecutiveFailures = 0;
         if (!res.ok) {
-          sessionStorage.removeItem("active_vault_token");
-          window.location.replace("/");
+          if (isQrPairedDesktop) {
+            sessionStorage.removeItem("active_vault_token");
+            window.location.replace("/");
+          }
           return;
         }
         const data = await res.json();
@@ -549,11 +810,11 @@ function startBackgroundSyncAndRestrictionMonitor() {
           hydrateHeaderUserIdentity(data);
         }
         if (data.restrictions) {
-          const prevMask = activeRestrictions.mask_folders;
-          const prevProf = activeRestrictions.disable_profile;
+          const restrictionsChanged = JSON.stringify(activeRestrictions) !== JSON.stringify(data.restrictions);
           activeRestrictions = data.restrictions;
+          sessionLoginType = activeRestrictions.is_restricted ? "qr_restricted" : "user_account";
           applyLiveRestrictionsUI();
-          if (prevMask !== activeRestrictions.mask_folders || prevProf !== activeRestrictions.disable_profile) {
+          if (restrictionsChanged) {
             renderCurrentFolderLevel();
           }
         }
@@ -583,9 +844,19 @@ function startBackgroundSyncAndRestrictionMonitor() {
           }
 
           const devicesModal = document.getElementById("connected-devices-modal");
-          if (countChanged && devicesModal && devicesModal.style.display === "flex") {
-            openConnectedDevicesModal(true);
-            if (activeSessionsCount === 0 && typeof showToast === "function") {
+          const isModalOpen = devicesModal && devicesModal.style.display === "flex" && !isQrPairedDesktop;
+
+          if (isModalOpen) {
+            const listEl = document.getElementById("connected-devices-list");
+            const prevCached = sessionStorage.getItem("ps_cached_connected_sessions") || "";
+            const freshSessions = await refreshConnectedSessionsCount();
+            const nextCached = JSON.stringify(freshSessions || []);
+
+            // Sirf tabhi DOM re-render karo jab koi toggle ya session sach mein change hua ho
+            if (prevCached !== nextCached || countChanged) {
+              renderConnectedDevicesListHtml(listEl, freshSessions);
+            }
+            if (countChanged && activeSessionsCount === 0 && typeof showToast === "function") {
               showToast("Desktop session logged out.", "info");
             }
           }
@@ -712,6 +983,19 @@ async function handleIncomingSyncEvent(ev) {
   }
   if (ev.event_id > lastSeenSyncEventId) {
     lastSeenSyncEventId = ev.event_id;
+
+    // 1. Live Restriction Toggle Sync (Mobile <-> PC_2 <-> Other Direct Logins)
+    if (ev.event_type === "restriction_update") {
+      const devicesModal = document.getElementById("connected-devices-modal");
+      if (devicesModal && devicesModal.style.display === "flex" && !isQrPairedDesktop) {
+        const listEl = document.getElementById("connected-devices-list");
+        const freshSessions = await refreshConnectedSessionsCount();
+        renderConnectedDevicesListHtml(listEl, freshSessions);
+      }
+      return; // Vault tree reload karne ki zaroorat nahi
+    }
+
+    // 2. Normal File / Folder / Share Sync Events
     await loadPrintQueue();
     const vaultResponse = await fetch("/fetch-vault-list", {
       method: "POST",
@@ -935,6 +1219,42 @@ function initializeMobileScannerFeatures() {
 
 window.addEventListener("resize", initializeMobileScannerFeatures);
 
+function detectBrandFromModel(model) {
+  const m = (model || "").toUpperCase().trim();
+  if (!m) return "";
+  if (m.startsWith("SM-") || m.startsWith("GT-")) return "Samsung";
+  if (m.startsWith("GM") || m.startsWith("HD") || m.startsWith("KB") || m.startsWith("IN") || m.startsWith("LE") || m.startsWith("NE")) return "OnePlus";
+  if (m.startsWith("CPH")) return "Oppo / OnePlus";
+  if (m.startsWith("M2") || m.startsWith("220") || m.startsWith("230") || m.startsWith("231") || m.startsWith("240")) return "Xiaomi / Redmi / Poco";
+  if (m.startsWith("RMX")) return "Realme";
+  if (m.startsWith("V2") || m.startsWith("I2")) return "Vivo / iQOO";
+  if (m.startsWith("XT")) return "Motorola";
+  if (m.startsWith("PIXEL")) return "Google";
+  if (m.startsWith("A06") || m.startsWith("A01")) return "Nothing";
+  return "";
+}
+
+async function getExactDeviceName() {
+  if (navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
+    try {
+      const info = await navigator.userAgentData.getHighEntropyValues(["model", "platform"]);
+      if (info.model) {
+        const brand = detectBrandFromModel(info.model);
+        const label = brand && !info.model.toLowerCase().includes(brand.toLowerCase())
+          ? `${brand} ${info.model}`
+          : info.model;
+        return info.platform ? `${label} (${info.platform})` : label;
+      }
+    } catch (e) {}
+  }
+
+  const ua = navigator.userAgent || "";
+  if (/iPhone/i.test(ua)) return "iPhone";
+  if (/iPad/i.test(ua)) return "iPad";
+  if (/Android/i.test(ua)) return "Android Phone";
+  return "Mobile Browser";
+}
+
 function openMobileScannerFromDashboard() {
   const modal = document.getElementById("mobile-dashboard-scanner-modal");
   if (!modal) return;
@@ -951,7 +1271,13 @@ function openMobileScannerFromDashboard() {
         if (statusEl) statusEl.innerText = "Authorizing Desktop in Restricted Mode...";
         await dashboardHtml5QrCode.stop();
         try {
-          const res = await fetch("/verify-private-scan/" + decodedText, { method: "POST" });
+          const deviceName = await getExactDeviceName();
+          const res = await fetch("/verify-private-scan/" + decodedText, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ device_name: deviceName })
+          });
+          console.log("QR Scan Verification Response:", res);
           if (res.ok) {
             showToast("Desktop logged in (Restricted Read/Print Mode)!", "success");
             await refreshConnectedSessionsCount();
@@ -1085,8 +1411,13 @@ function renderSidebarProviderTree(provider, accounts) {
     ? ""
     : `<div class="nested-acc-item" onclick="openCloudAccountFormModal('add', '${provider}')" style="color:var(--accent);margin-top:2px;cursor:pointer;"><span><i class="ri-add-line"></i> Add Another</span></div>`;
 
+  const hideInactive = isRestricted && activeRestrictions.hide_inactive_drives;
+  const visibleAccounts = hideInactive
+    ? accounts.filter((acc) => Boolean(acc.is_enabled) && !acc.is_expired)
+    : accounts;
+
   container.innerHTML =
-    accounts
+    visibleAccounts
       .map((acc) => {
         const isEnabled = Boolean(acc.is_enabled);
         const statusClass = acc.is_expired ? "expired" : isEnabled ? "online" : "disabled";
@@ -1671,13 +2002,15 @@ async function saveUserQuickPin() {
 function renderSidebarAndModalSftpUI() {
   const list = Array.isArray(connectedRemoteStoragesList) ? connectedRemoteStoragesList : [];
   const isRestricted = isQrRestrictedSession();
+  const hideInactive = isRestricted && activeRestrictions.hide_inactive_drives;
+  const visibleList = hideInactive ? list.filter((s) => s.is_enabled !== false) : list;
 
   const countEl = document.getElementById("sidebar-sftp-count");
-  if (countEl) countEl.innerText = list.length;
+  if (countEl) countEl.innerText = visibleList.length;
 
   const sideContainer = document.getElementById("sidebar-accounts-sftp");
   if (sideContainer) {
-    if (list.length === 0) {
+    if (visibleList.length === 0) {
       sideContainer.innerHTML = isRestricted
         ? `<div class="nested-acc-item" style="opacity:0.65;cursor:default;"><span>No servers connected</span></div>`
         : `<div class="nested-acc-item" onclick="openHostingServerFormModal('add'); toggleMobileSidebar(false);"><span><i class="ri-add-circle-line"></i> Connect Server</span></div>`;
@@ -1687,7 +2020,7 @@ function renderSidebarAndModalSftpUI() {
         : `<div class="nested-acc-item" onclick="openHostingServerFormModal('add'); toggleMobileSidebar(false);" style="color:var(--accent);margin-top:2px;cursor:pointer;"><span><i class="ri-add-line"></i> Add Server</span></div>`;
 
       sideContainer.innerHTML =
-        list
+        visibleList
           .map((s) => {
             const isEnabled = s.is_enabled === undefined ? true : Boolean(s.is_enabled);
             const label = (s.label || s.host || "SFTP Server").trim();
@@ -1991,6 +2324,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (status.authenticated) {
       if (status.session_id) currentSessionId = status.session_id;
       sessionLoginType = status.login_type || "user_account";
+      if (status.login_type === "qr_restricted" || status.is_qr_session) {
+        isQrPairedDesktop = true;
+      }
       if (status.restrictions) activeRestrictions = status.restrictions;
       await bootAuthenticatedDashboard();
     } else {

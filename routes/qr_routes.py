@@ -3,7 +3,7 @@ from flask import Blueprint, make_response, request, jsonify, session
 from db_setup import (
     create_qr_session_db, get_qr_session_db, approve_qr_session_db,
     list_authenticated_qr_sessions_db, update_qr_restriction_field_db,
-    terminate_qr_session_db, get_latest_sync_state_db
+    terminate_qr_session_db, get_latest_sync_state_db, record_sync_event_db
 )
 
 qr_bp = Blueprint('qr', __name__)
@@ -37,23 +37,40 @@ def verify_private_scan(session_id):
         return jsonify({"success": False, "error": "QR Code Expired!"}), 404
 
     if request.method == 'POST':
-        approve_qr_session_db(clean_sid)
-        return jsonify({"success": True, "message": "Desktop Authenticated in Restricted Mode"}), 200
+        data = request.get_json(silent=True) or {}
+        client_device_name = (data.get('device_name') or "").strip()
+        
+        owner_id = session.get('user_id')
+        approve_qr_session_db(clean_sid, owner_id, client_device_name)
+        print(f"Desktop Authenticated by {client_device_name} for session {clean_sid}")
+        return jsonify({"success": True, "message": f"Desktop Authenticated by {client_device_name}"}), 200
 
     if row['status'] == "authenticated":
         session.permanent = True
         session['is_authenticated'] = True
         session['session_id'] = clean_sid
-        session['login_type'] = 'qr_restricted'
+
+        # Ensure owner_id is synced into the QR desktop session
+        if 'owner_id' in row.keys() and row['owner_id']:
+            session['user_id'] = row['owner_id']
+
+        is_restricted = bool(row['is_restricted'])
+        session['login_type'] = 'qr_restricted' if is_restricted else 'user_account'
         latest_event, _ = get_latest_sync_state_db()
         resp = make_response(jsonify({
             "success": True,
             "status": "authenticated",
             "restrictions": {
-                "is_restricted": bool(row['is_restricted']),
-                "mask_folders": bool(row['mask_folders']),
-                "disable_profile": bool(row['disable_profile']),
-                "allow_print": bool(row['allow_print'])
+                "is_restricted": is_restricted,
+                "mask_folders": bool(row.get('mask_folders')) if is_restricted else False,
+                "disable_profile": bool(row.get('disable_profile')) if is_restricted else False,
+                "allow_print": bool(row.get('allow_print')) if is_restricted else True,
+                "hide_quota": bool(row.get('hide_quota')) if is_restricted else False,
+                "mask_emails": bool(row.get('mask_emails')) if is_restricted else False,
+                "hide_dashboard": bool(row.get('hide_dashboard')) if is_restricted else False,
+                "hide_inactive_drives": bool(row.get('hide_inactive_drives')) if is_restricted else False,
+                "hide_social_sharing": bool(row.get('hide_social_sharing')) if is_restricted else False,
+                "allow_p2p_drives": not is_restricted
             },
             "latest_event": latest_event
         }))
@@ -74,14 +91,25 @@ def get_connected_sessions():
     return jsonify({"count": len(sessions), "sessions": sessions})
 
 @qr_bp.route('/api/session-restrictions/update', methods=['POST'])
+@qr_bp.route('/api/session-restrictions/update', methods=['POST'])
 def update_session_restrictions():
     if not session.get('is_authenticated'):
         return jsonify({"error": "Unauthorized"}), 403
-    data = request.get_json(silent=True) or {}
-    ok = update_qr_restriction_field_db(data.get('session_id'), data.get('field'), data.get('value'))
-    if not ok:
-        return jsonify({"success": False, "error": "Invalid field"}), 400
-    return jsonify({"success": True})
+    if session.get('login_type') == 'qr_restricted':
+        return jsonify({"success": False, "error": "QR sessions cannot modify restrictions!"}), 403
+
+    data = request.get_json() or {}
+    session_id = data.get('session_id')
+    field = data.get('field')
+    value = bool(data.get('value'))
+
+    ok = update_qr_restriction_field_db(session_id, field, value)
+    if ok:
+        # Sabhi direct-login devices (PC_2, Mobile, etc.) ko live sync event bhejein
+        record_sync_event_db('restriction_update', str(field), str(session_id))
+        return jsonify({"success": True})
+
+    return jsonify({"success": False, "error": "Invalid field or session"}), 400
 
 @qr_bp.route('/terminate-desktop-session', methods=['POST'])
 def terminate_desktop_session():

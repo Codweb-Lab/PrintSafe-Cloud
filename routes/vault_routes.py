@@ -903,21 +903,31 @@ def fetch_vault_list():
         session_id = session_id.split('?')[0].strip()
 
     is_session_valid = session.get('is_authenticated') == True
-    if not is_session_valid and session_id:
+    qr_row = None
+
+    if session_id:
         qr_row = get_qr_session_db(session_id)
-        if qr_row and qr_row['status'] == "authenticated":
-            is_session_valid = True
-            session.permanent = True
-            session['is_authenticated'] = True
-            session['session_id'] = session_id
-            session['login_type'] = 'qr_restricted'
-            if 'owner_id' in qr_row.keys() and qr_row['owner_id']:
-                session['user_id'] = qr_row['owner_id']
+
+    if not is_session_valid and qr_row and qr_row['status'] == "authenticated":
+        is_session_valid = True
+        session.permanent = True
+        session['is_authenticated'] = True
+        session['session_id'] = session_id
+        session['login_type'] = 'qr_restricted' if bool(qr_row['is_restricted']) else 'user_account'
 
     if not is_session_valid:
         return jsonify({"error": "Unauthorized Access!"}), 403
 
-    owner_id = session.get('user_id', 'shared')
+    # Fix: Resolve owner_id properly even when session['is_authenticated'] was already True
+    owner_id = session.get('user_id')
+    if (not owner_id or owner_id in ('shared', 'user')) and qr_row:
+        if 'owner_id' in qr_row.keys() and qr_row['owner_id']:
+            owner_id = qr_row['owner_id']
+            session['user_id'] = owner_id
+
+    if not owner_id:
+        owner_id = 'shared'
+
     vault_tree = []
 
     user_root = os.path.join(DOCUMENTS_DIR, secure_filename(owner_id))
@@ -1096,7 +1106,6 @@ def fetch_vault_list():
         social_payload = None
 
     return jsonify({"tree": vault_tree, "social_circle": social_payload})
-
 
 @vault_bp.route('/fetch-file-data', methods=['POST'])
 def fetch_file_data():
